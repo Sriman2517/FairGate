@@ -1,0 +1,40 @@
+{
+  "sourceCommit": "1d59aacd38abc8cb7468b4a8ed4eec19082cee10",
+  "trackedWorkingTreeCleanAtRun": true,
+  "command": "npm run simulate:traffic -- --customers 100 --concurrency 20",
+  "timezoneForDirectoryDate": "Asia/Calcutta (UTC+05:30); timestamps in report.json are UTC",
+  "runSelection": "One completed benchmark invocation; initial prerequisite attempt stopped before running because Docker was not started. No fastest-run selection.",
+  "reportSha256": "0bac8bf4349a949e035f6098e4881a5ba8fa27bb02878f553cfe22459ffd0d52",
+  "sourceSha256": {
+    "apps/api/scripts/local-traffic.ts": "f00129ebb6d1ccfbc308b675c7adae4f99b9b2fdd0cf92ec37d721199b2fb8e1",
+    "apps/api/scripts/traffic-metrics.ts": "29ff50cd558247859f6d76a162f582f47ef6bfc056d79e86bce049695406f073",
+    "package-lock.json": "33026460ead71ea00253cfa3f2fc31cd378c997c21c64cc5f5cf03d8c9510ab2",
+    "apps/api/tests/helpers/booking-server.ts": "50c015cd6629122276bdb4e5427254a35bc987099ea185a670111941182289e8"
+  },
+  "npm": "10.9.0",
+  "host": {
+    "version": "10.0.26200",
+    "build": "26200",
+    "os": "Microsoft Windows 11 Home Single Language",
+    "visibleMemoryKiB": 16437444
+  },
+  "docker": {
+    "osType": "linux",
+    "logicalCpus": 16,
+    "memoryBytes": 8153354240,
+    "serverVersion": "29.4.0"
+  },
+  "dependencies": {
+    "postgresql": {
+      "version": "17.11",
+      "digest": "postgres@sha256:18cfe3ef5e6815560c98237d6216d1e5119702fb0f3894c8785dd58b8bbe5d73",
+      "image": "postgres:17-alpine"
+    },
+    "redis": {
+      "version": "7.4.11",
+      "digest": "redis@sha256:ff02b58f971e7d7d156a1267e283fcbbeee91773b6aa36c49dac28ecfe28eadf",
+      "image": "redis:7.4-alpine"
+    }
+  },
+  "execution": "Windows Node/tsx client and two API child processes; PostgreSQL and Redis in Docker Desktop via loopback. Existing local volumes; script-owned fixtures removed. Other machine activity not controlled."
+}

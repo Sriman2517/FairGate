@@ -2,7 +2,7 @@
 
 A movie-booking demo that gives customers a fair turn at checkout and prevents conflicting seat reservations.
 
-[Live demo](https://fair-gate-web.vercel.app) · [API health](https://fairgate-4g7l.onrender.com/ready) · [Architecture and interview guide](docs/interview-guide.md) · [Deployment guide](docs/deployment.md)
+[Live demo](https://fair-gate-web.vercel.app) · [API health](https://fairgate-4g7l.onrender.com/ready) · 
 
 FairGate uses fictional screenings of real films to explore a practical problem: what happens when several customers want the same limited inventory? Redis manages the waiting room, while PostgreSQL decides seat ownership. Customers can book 1–6 seats together, retry an interrupted request, and find the result in their booking history.
 
@@ -123,6 +123,12 @@ scripts/              Container and deployment checks
 docs/                 Architecture, interview preparation, deployment, and artwork credits
 ```
 
+## Measured local result
+
+A 100-customer local burst across two API processes, with at most 20 concurrent joins, measured **236.16 ms p95 queue-join latency**. Two customers were admitted and 98 waited. A two-request seat race produced one booking and one expected conflict; all ten retries returned the original booking. All 10 scenario checks passed and fixture cleanup completed.
+
+The [benchmark report and reproduction steps](docs/benchmarks/2026-09-21/README.md) include the original JSON, source revision, and environment. This is a bounded local experiment, not sustained production capacity. 
+
 ## Operator dashboard
 
 Register a local account, then grant it the operator role:
@@ -137,4 +143,4 @@ Open `/operations` while signed in. Use `--role CUSTOMER` to revoke access. This
 
 FairGate demonstrates booking correctness and shared admission control. It is not a payment platform, a bot-proof ticketing service, or a benchmark of production capacity. Email verification, password recovery, cancellation, refunds, temporary seat holds, and automatic show scheduling are not implemented. Free hosting may introduce cold starts and quota limits.
 
-The [interview guide](docs/interview-guide.md) explains the invariants, request flow, failure cases, test evidence, and scaling tradeoffs. The [deployment guide](docs/deployment.md) covers provider settings and troubleshooting. Movie artwork is credited in [artwork sources](docs/movie-artwork.md).
+. Movie artwork is credited in [artwork sources](docs/movie-artwork.md).

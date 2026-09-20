@@ -1,0 +1,119 @@
+{
+  "scenarioVersion": 1,
+  "runId": "99af2e91-3edc-4a7c-bf30-2f58d8938098",
+  "startedAt": "2026-09-20T23:51:17.664Z",
+  "finishedAt": "2026-09-20T23:51:30.858Z",
+  "passed": true,
+  "failure": null,
+  "cleanup": "complete",
+  "environment": {
+    "node": "v22.12.0",
+    "platform": "win32",
+    "architecture": "x64",
+    "cpu": "12th Gen Intel(R) Core(TM) i5-1240P",
+    "logicalCpus": 16
+  },
+  "config": {
+    "customers": 100,
+    "joinConcurrency": 20,
+    "apiProcesses": 2,
+    "maximumScenarioMs": 30000
+  },
+  "admission": {
+    "admitted": 2,
+    "waiting": 98,
+    "capacity": 2
+  },
+  "phases": {
+    "join": {
+      "requests": 100,
+      "elapsedMs": 458.45100000000093,
+      "completedRequestsPerSecond": 218.12581933510845,
+      "latencyMs": {
+        "p50": 53.85280000000057,
+        "p95": 236.15689999999813,
+        "max": 242.1049000000021
+      },
+      "statuses": {
+        "200": 100
+      }
+    },
+    "seat-race": {
+      "requests": 2,
+      "elapsedMs": 513.9447999999975,
+      "completedRequestsPerSecond": 3.891468500119098,
+      "latencyMs": {
+        "p50": 473.03190000000177,
+        "p95": 511.78629999999976,
+        "max": 511.78629999999976
+      },
+      "statuses": {
+        "201": 1,
+        "409": 1
+      }
+    },
+    "replay": {
+      "requests": 10,
+      "elapsedMs": 92.93359999999666,
+      "completedRequestsPerSecond": 107.60370845421204,
+      "latencyMs": {
+        "p50": 41.64800000000105,
+        "p95": 57.88119999999617,
+        "max": 57.88119999999617
+      },
+      "statuses": {
+        "200": 10
+      }
+    }
+  },
+  "checks": [
+    {
+      "name": "API 1 warmup succeeds",
+      "passed": true
+    },
+    {
+      "name": "API 2 warmup succeeds",
+      "passed": true
+    },
+    {
+      "name": "Every synthetic customer joins successfully",
+      "passed": true
+    },
+    {
+      "name": "Exactly two customers receive checkout access",
+      "passed": true
+    },
+    {
+      "name": "All remaining customers are waiting",
+      "passed": true
+    },
+    {
+      "name": "Waiting positions are unique and contiguous",
+      "passed": true
+    },
+    {
+      "name": "Shared Redis membership matches HTTP admission counts",
+      "passed": true
+    },
+    {
+      "name": "The seat race returns one booking and one seat conflict",
+      "passed": true
+    },
+    {
+      "name": "All ten retries return the original booking across both APIs",
+      "passed": true
+    },
+    {
+      "name": "PostgreSQL contains exactly one booking for the experiment",
+      "passed": true
+    }
+  ],
+  "limitations": [
+    "Local closed-loop burst; not sustained capacity or production throughput.",
+    "Latency includes HTTP and JSON response reading; fixtures, startup and warmup are excluded.",
+    "Users and sessions are pre-created; login, browser rendering and password hashing are not measured.",
+    "The seat race has only two samples; its percentiles are not performance evidence.",
+    "A 409 seat conflict is expected; status counts are not a generic error rate.",
+    "No before/after speedup, bot resistance, or fairness under long-running traffic is claimed."
+  ]
+}
