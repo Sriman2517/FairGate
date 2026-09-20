@@ -46,7 +46,7 @@ export function requestLogging(write: LogWriter = (entry) => console.info(JSON.s
         durationMs: Math.round((performance.now() - started) * 100) / 100, outcome,
       };
       // A broken log destination must not turn a completed response into a crash.
-      try { write(entry); } catch { /* Logging is best-effort in this phase. */ }
+      try { write(entry); } catch { /* A logging failure must not interrupt the response. */ }
     }
 
     response.once("finish", () => record("completed"));

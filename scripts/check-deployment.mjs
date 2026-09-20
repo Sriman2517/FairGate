@@ -61,7 +61,7 @@ try {
     await poster.arrayBuffer();
   }
   console.log("PASS readiness, nonempty catalogue, homepage, sign-in form, and all three posters.");
-  console.log("Next: browser HTTPS sign-in, group booking, and three-account waiting-room checks from the Phase 17 guide.");
+  console.log("Next: verify HTTPS sign-in, group booking, and queue handoff using docs/deployment.md.");
 } catch (error) {
   console.error(error instanceof assert.AssertionError || (error instanceof Error && error.message.startsWith("API readiness"))
     ? error.message : "Deployment check failed. Use --api https://API-HOST --web https://WEB-HOST. For local loopback HTTP only, add --local. Check URLs and service availability.");

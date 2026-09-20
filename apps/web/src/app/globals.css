@@ -177,7 +177,7 @@ h3 { font-size: 1.125rem; }
 .operations-table tbody th span, .operations-table time { display: block; color: var(--muted); font-size: 0.85rem; font-weight: 400; }
 .operations-table td { font-variant-numeric: tabular-nums; }
 
-/* Phase 16: cinema catalogue and a quieter checkout. */
+/* Cinema catalogue and checkout. */
 [hidden] { display: none !important; }
 html { scroll-behavior: smooth; scroll-padding-top: 2rem; }
 .site-header { background: #1e2029; border: 0; }

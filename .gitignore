@@ -11,3 +11,6 @@ apps/api/src/generated/
 
 # Machine-specific local traffic experiment output
 apps/api/reports/
+
+AGENTS.md
+CLAUDE.md
