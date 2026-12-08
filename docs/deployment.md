@@ -59,7 +59,7 @@ These commands write to the database selected by `.env.deploy`. Verify that it n
 
 Migrations are an explicit release step. They do not run during a Docker build or normal API startup. Apply the matching schema before deploying application code that needs it. For an incompatible schema change, plan a maintenance window; a code rollback does not reverse a database migration.
 
-The seed contains fixed screenings for 10 October 2026. Add future shows under new IDs as needed. Existing booked screenings should retain their history.
+The seed schedules the next seven days of demo screenings, and the API tops this up on startup and every six hours, so the live demo does not run out of future shows. It only inserts missing shows and seats; existing screenings and their bookings are never changed.
 
 ## Render API settings
 
