@@ -31,14 +31,14 @@ export default async function ShowPage({ params, searchParams }: {
   return <>
     <Link className="back-link" href={`/events/${show.eventId}`}>← All dates</Link>
     <div className="checkout-heading">
-      <div className="checkout-art"><EventArt category={show.category} title={show.title} size="small" /></div>
+      <div className="checkout-art"><EventArt category={show.category} eventId={show.eventId} title={show.title} size="small" preload /></div>
       <div><p className="eyebrow">{show.competition.toUpperCase()}</p><h1>{show.title}</h1>
         <p>{show.venueName}, {show.city}</p><p><time dateTime={show.startsAt}>{formatShowTime(show.startsAt)}</time> (IST)</p></div>
     </div>
     <section className="notice seating-panel" aria-labelledby="seating-heading">
       <div className="section-heading"><div><p className="eyebrow">CHOOSE YOUR STAND</p><h2 id="seating-heading">Get your tickets</h2></div>
         <p>{availableCount} of {seats.length} seats left · from {formatPrice(show.priceInPaise)}</p></div>
-      <p className="demo-booking-note">Demo tickets · Up to {ticketLimit} tickets per customer for this event · No payment</p>
+      <p className="ticket-rule-note">Up to {ticketLimit} tickets per fan for this event · Seats are held only once your booking is confirmed</p>
       {entryFailed && waitingRoom?.waitingRoom?.status !== "admitted" && waitingRoom?.waitingRoom?.status !== "waiting" && <p className="form-error" role="alert">We couldn’t add you to the queue. It may be full, not open yet, or temporarily unavailable. Please try again shortly.</p>}
       {user && bookable ? <WaitingRoom key={show.id} showId={show.id} eventId={show.eventId} category={show.category} sections={sections} seats={seats}
         ticketLimit={ticketLimit} initialRequestId={randomUUID()} initialResult={waitingRoom!} /> : <div className="booking-empty">

@@ -21,10 +21,10 @@ export default async function BookingPage({ params }: { params: Promise<{ bookin
     <>
       <Link className="back-link" href="/bookings">← My bookings</Link>
       <section className="notice booking-ticket">
-        <div className="confirmation-mark" aria-hidden="true">✓</div><p className="eyebrow">YOU’RE ALL SET · DEMO BOOKING CONFIRMED</p><div className="ticket-art"><EventArt category={booking.show.category} title={booking.show.title} size="small" /></div>
+        <div className="confirmation-mark" aria-hidden="true">✓</div><p className="eyebrow">YOU’RE ALL SET · BOOKING CONFIRMED</p><div className="ticket-art"><EventArt category={booking.show.category} eventId={booking.show.eventId} title={booking.show.title} size="small" /></div>
         <p className="opening-category">{booking.show.eventTitle}</p>
         <h1>{booking.show.title}</h1>
-        <p>Your seats are confirmed. Find this ticket anytime in My bookings. No payment was collected.</p>
+        <p>Your seats are confirmed. Find this ticket anytime in My bookings.</p>
         <dl className="booking-details">
           <div><dt>Tickets ({booking.seatLabels.length})</dt><dd className="ticket-seat">{booking.seatLabels.join(", ")}</dd></div>
           <div><dt>Total amount</dt><dd>{formatPrice(booking.priceInPaise)}</dd></div>

@@ -49,9 +49,9 @@ export function BookingForm({ showId, category, sections, seats, maxSeats, turnI
     {sameRequest && state.error && <p className="form-error" role="alert">{state.error}</p>}
     {retryDelay > 0 && <p className="field-help">Retry in {retryDelay} seconds.</p>}
     <button className="button" disabled={pending || retryDelay > 0 || state.showStarted || (!uncertain && (!enabled || !selectionCurrent || !selectedAvailable))}>
-      {pending ? "Confirming…" : uncertain ? "Retry same selection" : `Confirm demo booking · ${formatPrice(total)}`}
+      {pending ? "Confirming…" : uncertain ? "Retry same selection" : `Confirm booking · ${formatPrice(total)}`}
     </button>
-    <p className="field-help">No payment required. Seats are yours only once confirmed, and all of them are booked together or none are.</p>
+    <p className="field-help">Seats are yours only once confirmed, and all of them are booked together or none are.</p>
     <Link href="/bookings">View My bookings</Link>
   </form>;
 }
