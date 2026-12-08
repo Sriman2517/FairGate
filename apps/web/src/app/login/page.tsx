@@ -13,7 +13,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
     <section className="auth-panel notice">
       <p className="eyebrow">YOUR FAIRGATE ACCOUNT</p>
       <h1>Welcome back</h1>
-      <p>Sign in to your cinema account.</p>
+      <p>Sign in to your FairGate account.</p>
       <AuthForm mode="login" returnTo={returnTo} />
       <p className="auth-switch">New here? <Link href={`/register?returnTo=${encodeURIComponent(returnTo)}`}>Create an account</Link></p>
     </section>

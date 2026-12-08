@@ -13,7 +13,7 @@ export default async function RegisterPage({ searchParams }: { searchParams: Pro
     <section className="auth-panel notice">
       <p className="eyebrow">YOUR FAIRGATE ACCOUNT</p>
       <h1>Make yourself at home</h1>
-      <p>Create an account for the FairGate cinema demo.</p>
+      <p>Create a FairGate account to join the queue for any sale.</p>
       <AuthForm mode="register" returnTo={returnTo} />
       <p className="auth-switch">Already registered? <Link href={`/login?returnTo=${encodeURIComponent(returnTo)}`}>Sign in</Link></p>
     </section>

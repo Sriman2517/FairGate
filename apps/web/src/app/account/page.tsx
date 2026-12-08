@@ -16,7 +16,7 @@ export default async function AccountPage() {
         <dt>Email</dt>
         <dd>{user.email}</dd>
       </dl>
-      <p>You’re signed in. Choose a film or revisit your demo tickets.</p>
+      <p>You’re signed in. Find your next event or check your tickets.</p>
       <p><Link href="/bookings">My bookings</Link></p>
       <p><Link href="/">Browse events</Link></p>
       <LogoutForm />

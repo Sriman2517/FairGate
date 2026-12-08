@@ -2,7 +2,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getEvent, getShows } from "../../../lib/api";
 import { dateParts, formatPrice, formatShortDate, formatTime } from "../../../lib/format";
-import { EventArt, categoryLabel } from "../../../components/event-art";
+import { PhotoBanner, categoryLabel } from "../../../components/event-art";
+import { eventPhoto } from "../../../lib/event-images";
 import { BookTicketsButton } from "../../../components/book-tickets-button";
 import { SaleCountdown } from "../../../components/sale-countdown";
 
@@ -13,17 +14,18 @@ export default async function EventPage({ params }: { params: Promise<{ eventId:
   if (!event) notFound();
   const { shows, serverTime } = await getShows(event.id);
   const now = Date.parse(serverTime);
+  const banner = eventPhoto(event.id, event.category, "banner");
   return <>
-    <Link className="back-link" href="/">← All events</Link>
-    <section className={`event-feature event-feature-${event.category.toLowerCase()}`}>
-      <EventArt category={event.category} title={shows[0]?.title ?? event.title} label={event.competition} size="hero" />
-      <div className="event-feature-copy"><p className="eyebrow">{categoryLabel(event.category).toUpperCase()} · {event.competition.toUpperCase()}</p><h1>{event.title}</h1>
-        <p className="feature-meta">About {Math.round(event.durationMinutes / 30) / 2} hours · Up to 4 tickets per customer</p>
-        <p>{event.description}</p><a className="button" href="#dates">Choose a date ↓</a>
-      </div>
-    </section>
-    <section id="dates" aria-labelledby="dates-heading">
-      <div className="section-heading"><div><p className="eyebrow">FIXTURES AND DATES</p><h2 id="dates-heading">Pick your date</h2></div><p>All times in IST · No payment required</p></div>
+    <PhotoBanner photoId={banner.id} position={banner.position} className="event-banner">
+      <Link className="banner-back" href="/">← All events</Link>
+      <p className="hero-kicker">{categoryLabel(event.category)} · {event.competition}</p>
+      <h1>{event.title}</h1>
+      <p className="hero-meta">{event.description}</p>
+      <p className="banner-facts"><span>About {Math.round(event.durationMinutes / 30) / 2} hours</span><span>Up to 4 tickets per fan</span><span>{shows.length} {shows.length === 1 ? "date" : "dates"}</span></p>
+      <div className="hero-actions"><a className="button button-bright" href="#dates">Choose a date</a></div>
+    </PhotoBanner>
+    <section id="dates" className="home-section" aria-labelledby="dates-heading">
+      <div className="section-heading"><h2 id="dates-heading">Fixtures and dates</h2><p>All times in IST</p></div>
       {!shows.length ? <div className="notice"><h3>No dates scheduled yet</h3><p>Check back soon for new dates.</p></div> :
         <ul className="show-list" aria-label="Dates">{shows.map((show) => {
           const onSale = Date.parse(show.saleOpensAt) <= now;
