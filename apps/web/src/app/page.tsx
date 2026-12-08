@@ -75,7 +75,7 @@ export default async function EventsPage() {
     </section>
 
     <section className="fair-band" id="how-it-works" aria-labelledby="booking-guide-heading">
-      <div className="fair-band-photo"><Image src={photos.trophy.id} alt="" fill sizes="(max-width: 850px) 100vw, 45vw" style={{ objectFit: "cover" }} /></div>
+      <div className="fair-band-photo"><Image src={photos.crowd.id} alt="" fill sizes="(max-width: 850px) 100vw, 45vw" style={{ objectFit: "cover" }} /></div>
       <div className="fair-band-copy">
         <p className="eyebrow">How the fair queue works</p>
         <h2 id="booking-guide-heading">No bots. No refresh races. Just your turn.</h2>

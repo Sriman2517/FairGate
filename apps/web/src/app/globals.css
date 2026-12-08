@@ -439,6 +439,8 @@ main:has(> .fair-band:last-child) + .site-footer { margin-top: 0; border-top: 1p
   .photo-banner-content, .home-hero .photo-banner-content { padding-block: 2rem 4.5rem; }
   .photo-banner-shade { background: linear-gradient(0deg, #04122bf7 0%, #04122bcc 40%, #04122b40 80%, #04122b66 100%); }
   .hero-meta { font-size: 1rem; }
+  .banner-facts { gap: .3rem 1rem; }
+  .banner-facts span + span::before { display: none; }
   .hero-actions .button { flex: 1 1 100%; }
   .quick-links { gap: .7rem; margin-top: -2rem; }
   .quick-link { font-size: 1rem; padding: .75rem .85rem; }

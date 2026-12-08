@@ -12,20 +12,18 @@ export const photos = {
   cricketStadium: photo("photo-1675693303492-9a5bc898bf94", "A cricket stadium under a red evening sky", "50% 60%"),
   // unsplash.com/photos/cricket-batsman-hitting-ball-on-field-dE3exzmYlKc
   cricketAction: photo("photo-1593341646782-e0b495cff86d", "A batsman playing a shot", "50% 40%"),
-  // unsplash.com/photos/soccer-game-played-in-a-packed-stadium-at-night-gq7DkfsEHVU
-  footballStadium: photo("photo-1767916732786-a83902ffc25c", "A packed football stadium at night"),
+  // unsplash.com/photos/soccer-field-qCrKTET_09o
+  footballStadium: photo("photo-1522778119026-d647f0596c20", "A packed football stadium at night", "50% 65%"),
   // unsplash.com/photos/man-playing-soccer-game-on-field-AWdCgDDedH0
-  footballAction: photo("photo-1574629810360-7efbbe195018", "A footballer striking the ball", "50% 35%"),
+  footballAction: photo("photo-1574629810360-7efbbe195018", "A football at a player's feet", "75% 25%"),
   // unsplash.com/photos/stage-light-front-of-audience-NYrVisodQ2M
   concert: photo("photo-1470229722913-7c0e2dbbafd3", "Stage lights over a concert crowd"),
   // unsplash.com/photos/group-of-people-in-front-of-stage-ZhQCZjr9fHo
   festival: photo("photo-1514525253161-7a46d19cd819", "A festival crowd under lasers"),
   // unsplash.com/photos/black-microphone-on-red-curtain-DG8kp9B-eRA
-  comedy: photo("photo-1580188928585-0ef5c1a5c4dd", "A microphone in front of a red curtain"),
-  // unsplash.com/photos/yellow-and-white-trophy-_XTY6lD8jgM
-  trophy: photo("photo-1578269174936-2709b6aeb913", "A gold trophy"),
+  comedy: photo("photo-1580188928585-0ef5c1a5c4dd", "A microphone in front of a red curtain", "75% 20%"),
   // unsplash.com/photos/crowd-of-people-sitting-on-stadium-seats-bY4cqxp7vos
-  crowd: photo("photo-1540747913346-19e32dc3e97e", "Fans filling a stadium"),
+  crowd: photo("photo-1540747913346-19e32dc3e97e", "A floodlit cricket stadium at night"),
 } satisfies Record<string, Photo>;
 
 const byEvent: Record<string, { card: Photo; banner: Photo }> = {
