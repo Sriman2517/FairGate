@@ -3,6 +3,7 @@ import { currentUser } from "../auth/sessions.js";
 import { prisma } from "../db.js";
 import { getWaitingRoom, leaveWaitingRoom } from "../waiting-room.js";
 import { enforceRequestLimit } from "../request-limits.js";
+import { ticketLimitPerCustomer, ticketsHeld } from "../bookings.js";
 
 export const waitingRoomRouter = Router();
 
@@ -19,24 +20,36 @@ waitingRoomRouter.route("/:showId{/:operation}").all(async (request, response, n
   // Joins, status checks, and leaves share the same account budget across shows and sessions.
   await enforceRequestLimit(user.id, "waiting-room");
   const showId = request.params.showId;
-  const show = await prisma.show.findUnique({ where: { id: showId }, select: { startsAt: true } });
+  const show = await prisma.show.findUnique({ where: { id: showId }, select: { startsAt: true, saleOpensAt: true } });
   if (!show) {
     response.status(404).json({ error: { code: "SHOW_NOT_FOUND", message: "Show not found." } });
     return;
   }
   if (!leave && show.startsAt <= new Date()) {
-    response.status(409).json({ error: { code: "SHOW_STARTED", message: "This show has already started." } });
+    response.status(409).json({ error: { code: "SHOW_STARTED", message: "This event has already started." } });
+    return;
+  }
+  // The sale opens for everyone at the same moment. Before that, nobody can take a place in line.
+  if (join && show.saleOpensAt > new Date()) {
+    response.status(409).json({ error: { code: "SALE_NOT_OPEN", message: "Tickets for this event are not on sale yet.", saleOpensAt: show.saleOpensAt } });
     return;
   }
   const available = await prisma.showSeat.findFirst({
     where: { showId, booking: null }, select: { label: true },
   });
   if (!leave && !available) {
-    response.status(409).json({ error: { code: "SHOW_SOLD_OUT", message: "No seats are available for this show." } });
+    response.status(409).json({ error: { code: "SHOW_SOLD_OUT", message: "No seats are available for this event." } });
+    return;
+  }
+  // A customer who already holds the maximum should not use up a checkout slot someone else needs.
+  const held = await ticketsHeld(prisma, user.id, showId);
+  const tickets = { held, limit: ticketLimitPerCustomer };
+  if (join && held >= ticketLimitPerCustomer) {
+    response.status(409).json({ error: { code: "TICKET_LIMIT_REACHED", message: `You already hold ${ticketLimitPerCustomer} tickets for this event, the most one customer can buy.` }, tickets });
     return;
   }
   const waitingRoom = leave
     ? await leaveWaitingRoom(user.id, showId, show.startsAt, available !== null)
     : await getWaitingRoom(user.id, showId, show.startsAt, join);
-  response.status(200).json({ waitingRoom });
+  response.status(200).json({ waitingRoom, tickets });
 });

@@ -12,8 +12,8 @@ export async function bookSeat(_previousState: BookingState, formData: FormData)
   const turnId = formData.get("turnId");
   if (typeof showId !== "string" || !/^[A-Za-z0-9-]{1,120}$/.test(showId) ||
       typeof requestId !== "string" || typeof turnId !== "string" || !turnId ||
-      seatLabels.length < 1 || seatLabels.length > 6 || seatLabels.some((seat) => typeof seat !== "string")) {
-    return { error: "Choose 1 to 6 available seats and try again." };
+      seatLabels.length < 1 || seatLabels.length > 4 || seatLabels.some((seat) => typeof seat !== "string")) {
+    return { error: "Choose 1 to 4 available seats and try again." };
   }
   const uncertain = { error: "We could not confirm the result. Retry this same selection or check My bookings before starting again.", requestId, uncertain: true };
   let destination: string;

@@ -4,6 +4,7 @@ import { fork, type ChildProcess } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { fixtureEvent, fixtureSeat, fixtureSection, fixtureShow } from "./helpers/fixtures.js";
 
 const database = new URL(process.env.DATABASE_URL ?? "http://missing.invalid");
 if (!["postgres:", "postgresql:"].includes(database.protocol) || database.hostname !== "127.0.0.1" ||
@@ -21,7 +22,7 @@ const { requestLimitKey } = await import("../src/request-limits.js");
 
 test("durable, isolated seat booking across independent API processes", async (t) => {
   const runId = randomUUID();
-  const movieId = `booking-test-${runId}`;
+  const eventId = `booking-test-${runId}`;
   const showIds = ["main", "later", "past", "other", "group"].map((label) => `${label}-${runId}`);
   const [mainShow, laterShow, pastShow, otherShow, groupShow] = showIds;
   const users = Array.from({ length: 31 }, (_, index) => ({
@@ -87,12 +88,12 @@ test("durable, isolated seat booking across independent API processes", async (t
     const passwordHash = await hashPassword("A reusable synthetic booking fixture password");
     const tomorrow = new Date(Date.now() + 86400000);
     await prisma.$transaction([
-      prisma.movie.create({ data: { id: movieId, title: "Booking test film", synopsis: "Synthetic test fixture", language: "English", durationMinutes: 100 } }),
-      prisma.show.createMany({ data: showIds.map((id) => ({ id, movieId, cinemaName: "Test cinema", screenName: "Test screen",
-        startsAt: id === pastShow ? new Date(Date.now() - 60000) : tomorrow, priceInPaise: 35000, currency: "INR" as const })) }),
+      prisma.event.create({ data: fixtureEvent(eventId, "Booking test film") }),
+      prisma.show.createMany({ data: showIds.map((id) => fixtureShow(id, eventId, id === pastShow ? new Date(Date.now() - 60000) : tomorrow, 35000)) }),
+      prisma.showSection.createMany({ data: showIds.map((id) => fixtureSection(id, 35000)) }),
       prisma.showSeat.createMany({ data: showIds.flatMap((showId) => Array.from({ length: showId === mainShow || showId === groupShow ? 16 : 1 }, (_, index) => {
         const number = showId === mainShow || showId === groupShow ? 16 - index : 1; const row = showId === otherShow ? "B" : "A";
-        return { showId, label: `${row}${number}`, row, number };
+        return fixtureSeat(showId, row, number);
       })) }),
       prisma.user.createMany({ data: users.map(({ id, email }) => ({ id, email, name: "Booking test customer", passwordHash })) }),
       prisma.session.createMany({ data: users.map(({ id, token }) => ({ userId: id,
@@ -111,62 +112,66 @@ test("durable, isolated seat booking across independent API processes", async (t
       for (const customer of [0, 1]) {
         await request(0, `/waiting-room/${mainShow}/leave`, users[customer].token, { method: "POST" });
         const joined = await request(0, `/waiting-room/${mainShow}/join`, users[customer].token, { method: "POST" });
-        assert.equal(joined.body.waitingRoom.status, "admitted");
+        // Later subtests may leave a customer at the four-ticket limit, which (correctly) blocks joining.
+        if (joined.status === 409) assert.equal(joined.body.error.code, "TICKET_LIMIT_REACHED");
+        else assert.equal(joined.body.waitingRoom.status, "admitted");
       }
     });
 
     await t.test("public show detail returns ordered availability and rejects an unknown show", async () => {
       const result = await request(0, `/shows/${mainShow}`);
-      assert.equal(result.status, 200); assert.equal(result.body.show.movieTitle, "Booking test film");
+      assert.equal(result.status, 200); assert.equal(result.body.show.eventTitle, "Booking test film");
       assert.equal(result.body.show.id, mainShow); assert.equal(result.body.show.priceInPaise, 35000);
-      assert.deepEqual(result.body.seats.map((seat: { label: string }) => seat.label), Array.from({ length: 16 }, (_, i) => `A${i + 1}`));
+      assert.deepEqual(result.body.seats.map((seat: { label: string }) => seat.label), Array.from({ length: 16 }, (_, i) => `T-A${i + 1}`));
       assert.ok(result.body.seats.every((seat: { available: boolean }) => seat.available));
       expectError(await request(1, `/shows/missing-${runId}`), 404, "SHOW_NOT_FOUND");
     });
     await t.test("two admitted customers race one seat through two API processes; exactly one wins", async () => {
-      const results = await Promise.all(users.slice(0, 2).map((_user, index) => book(index % 2, index, "A1")));
+      const results = await Promise.all(users.slice(0, 2).map((_user, index) => book(index % 2, index, "T-A1")));
       assert.equal(results.filter((result) => result.status === 201).length, 1);
       for (const loser of results.filter((result) => result.status !== 201)) expectError(loser, 409, "SEAT_UNAVAILABLE");
-      assert.equal(await prisma.bookingSeat.count({ where: { showId: mainShow, seatLabel: "A1" } }), 1);
+      assert.equal(await prisma.bookingSeat.count({ where: { showId: mainShow, seatLabel: "T-A1" } }), 1);
       const availability = await request(1, `/shows/${mainShow}`);
-      assert.equal(availability.body.seats.find((seat: { label: string }) => seat.label === "A1").available, false);
+      assert.equal(availability.body.seats.find((seat: { label: string }) => seat.label === "T-A1").available, false);
     });
     await t.test("concurrent identical retries return one booking and reject reuse for another seat", async () => {
-      const results = await Promise.all([book(0, 0, "A2", replayKey), book(1, 0, "A2", replayKey)]);
+      const results = await Promise.all([book(0, 0, "T-A2", replayKey), book(1, 0, "T-A2", replayKey)]);
       assert.deepEqual(results.map((result) => result.status).sort(), [200, 201]);
       assert.equal(results[0].body.booking.id, results[1].body.booking.id); replayId = results[0].body.booking.id;
       assert.equal(await prisma.booking.count({ where: { userId: users[0].id, requestId: replayKey } }), 1);
-      expectError(await book(1, 0, "A3", replayKey), 409, "REQUEST_ID_REUSED");
+      expectError(await book(1, 0, "T-A3", replayKey), 409, "REQUEST_ID_REUSED");
     });
     await t.test("concurrent different payloads cannot share one customer's request ID", async () => {
       const key = randomUUID();
-      const results = await Promise.all([book(0, 0, "A4", key), book(1, 0, "A5", key)]);
+      const results = await Promise.all([book(0, 0, "T-A4", key), book(1, 0, "T-A5", key)]);
       assert.deepEqual(results.map((result) => result.status).sort(), [201, 409]);
       expectError(results.find((result) => result.status === 409)!, 409, "REQUEST_ID_REUSED");
       assert.equal(await prisma.booking.count({ where: { userId: users[0].id, requestId: key } }), 1);
-      assert.equal(await prisma.bookingSeat.count({ where: { showId: mainShow, seatLabel: { in: ["A4", "A5"] } } }), 1);
+      assert.equal(await prisma.bookingSeat.count({ where: { showId: mainShow, seatLabel: { in: ["T-A4", "T-A5"] } } }), 1);
     });
     await t.test("request IDs belong to each customer and successful retries survive show start", async () => {
       const key = randomUUID();
-      const independent = await Promise.all([book(0, 0, "A7", key), book(1, 1, "A8", key)]);
+      const independent = await Promise.all([book(0, 0, "T-A7", key), book(1, 1, "T-A8", key)]);
       assert.deepEqual(independent.map((result) => result.status), [201, 201]);
-      const laterKey = randomUUID(); const original = await book(0, 0, "A1", laterKey, laterShow);
+      const laterKey = randomUUID(); const original = await book(0, 0, "T-A1", laterKey, laterShow);
       assert.equal(original.status, 201);
       await prisma.show.update({ where: { id: laterShow }, data: { startsAt: new Date(Date.now() - 60000) } });
-      const replay = await book(1, 0, "A1", laterKey, laterShow);
+      const replay = await book(1, 0, "T-A1", laterKey, laterShow);
       assert.equal(replay.status, 200);
       for (const field of ["id", "seatLabel", "priceInPaise", "createdAt"]) assert.equal(replay.body.booking[field], original.body.booking[field]);
     });
     await t.test("identity and price come from the server; booking prices survive later edits", async () => {
-      const result = await book(0, 0, "A3", randomUUID(), mainShow, { userId: users[1].id, priceInPaise: 1, currency: "USD" });
+      const result = await book(0, 1, "T-A3", randomUUID(), mainShow, { userId: users[0].id, priceInPaise: 1, currency: "USD" });
       assert.equal(result.status, 201); assert.equal(result.body.booking.priceInPaise, 35000); assert.equal(result.body.booking.currency, "INR");
+      assert.equal(result.body.booking.seats[0].sectionName, "Test stand");
       const stored = await prisma.booking.findUniqueOrThrow({ where: { id: result.body.booking.id } });
-      assert.equal(stored.userId, users[0].id);
-      await prisma.show.update({ where: { id: mainShow }, data: { priceInPaise: 42000 } });
-      const detail = await request(1, `/bookings/${stored.id}`, users[0].token);
+      assert.equal(stored.userId, users[1].id);
+      // Seat prices come from the section (stand), so changing the section price changes new sales only.
+      await prisma.showSection.update({ where: { showId_code: { showId: mainShow, code: "T" } }, data: { priceInPaise: 42000 } });
+      const detail = await request(1, `/bookings/${stored.id}`, users[1].token);
       assert.equal(detail.status, 200); assert.equal(detail.body.booking.priceInPaise, 35000);
-      assert.equal((await request(0, `/shows/${mainShow}`)).body.show.priceInPaise, 42000);
-      const oldPriceReplay = await book(1, 0, "A2", replayKey);
+      assert.equal((await request(0, `/shows/${mainShow}`)).body.sections[0].priceInPaise, 42000);
+      const oldPriceReplay = await book(1, 0, "T-A2", replayKey);
       assert.equal(oldPriceReplay.status, 200); assert.equal(oldPriceReplay.body.booking.priceInPaise, 35000);
       assert.equal("userId" in detail.body.booking, false); assert.equal("requestId" in detail.body.booking, false);
     });
@@ -183,17 +188,17 @@ test("durable, isolated seat booking across independent API processes", async (t
       assert.equal(durable.status, 200); assert.equal(durable.body.booking.id, replayId);
     });
     await t.test("invalid, missing, and past seats fail without creating a booking", async () => {
-      const valid = { showId: mainShow, seatLabel: "A10", requestId: randomUUID() };
+      const valid = { showId: mainShow, seatLabel: "T-A10", requestId: randomUUID() };
       expectError(await post(0, undefined, valid), 401, "UNAUTHENTICATED");
       for (const body of [null, [], {}, { ...valid, requestId: "bad-uuid" }, { ...valid, showId: 42 }, { ...valid, seatLabel: null }]) {
         expectError(await post(0, users[0].token, body), 400, "INVALID_INPUT");
       }
       expectError(await request(0, "/bookings", users[0].token, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{broken" }), 400, "INVALID_JSON");
       expectError(await post(0, users[0].token, { ...valid, padding: "x".repeat(5000) }), 413, "PAYLOAD_TOO_LARGE");
-      expectError(await book(0, 0, "Z99"), 404, "SEAT_NOT_FOUND");
-      expectError(await book(0, 0, "A1", randomUUID(), `missing-${runId}`), 404, "SEAT_NOT_FOUND");
-      expectError(await book(1, 0, "A1", randomUUID(), pastShow), 409, "SHOW_STARTED");
-      assert.equal(await prisma.bookingSeat.count({ where: { showId: mainShow, seatLabel: "A10" } }), 0);
+      expectError(await book(0, 0, "T-Z99"), 404, "SEAT_NOT_FOUND");
+      expectError(await book(0, 0, "T-A1", randomUUID(), `missing-${runId}`), 404, "SEAT_NOT_FOUND");
+      expectError(await book(1, 0, "T-A1", randomUUID(), pastShow), 409, "SHOW_STARTED");
+      assert.equal(await prisma.bookingSeat.count({ where: { showId: mainShow, seatLabel: "T-A10" } }), 0);
     });
     async function groupTurn(customer: number) {
       await request(0, `/waiting-room/${groupShow}/leave`, users[customer].token, { method: "POST" });
@@ -206,70 +211,89 @@ test("durable, isolated seat booking across independent API processes", async (t
     }
     await t.test("multi-seat input rejects empty, duplicate, oversized, mixed, and malformed selections", async () => {
       const valid = { showId: groupShow, requestId: randomUUID() };
-      for (const seatLabels of [[], ["A1", "A1"], ["a1"], [null], Array.from({ length: 7 }, (_, i) => `A${i + 1}`)]) {
+      for (const seatLabels of [[], ["T-A1", "T-A1"], ["a1"], [null], Array.from({ length: 5 }, (_, i) => `T-A${i + 1}`), ["A1"], ["T-1"]]) {
         expectError(await post(0, users[0].token, { ...valid, seatLabels }), 400, "INVALID_INPUT");
       }
-      expectError(await post(0, users[0].token, { ...valid, seatLabels: ["A1"], seatLabel: "A1" }), 400, "INVALID_INPUT");
+      expectError(await post(0, users[0].token, { ...valid, seatLabels: ["T-A1"], seatLabel: "T-A1" }), 400, "INVALID_INPUT");
     });
     await t.test("overlapping group bookings through separate API processes reserve all seats or none and promote the next waiter", async () => {
       const first = await groupTurn(0); const second = await groupTurn(1);
       const waiting = await request(0, `/waiting-room/${groupShow}/join`, users[2].token, { method: "POST" });
       assert.equal(waiting.body.waitingRoom.status, "waiting");
-      const results = await Promise.all([groupBook(0, ["A1", "A2"], first), groupBook(1, ["A2", "A3"], second)]);
+      const results = await Promise.all([groupBook(0, ["T-A1", "T-A2"], first), groupBook(1, ["T-A2", "T-A3"], second)]);
       assert.deepEqual(results.map((result) => result.status).sort(), [201, 409]);
       const winner = results.findIndex((result) => result.status === 201);
       expectError(results[1 - winner], 409, "SEAT_UNAVAILABLE");
       assert.equal(results[winner].body.booking.seats.length, 2);
       assert.equal(results[winner].body.booking.priceInPaise, 70000);
       assert.equal(await prisma.bookingSeat.count({ where: { showId: groupShow } }), 2);
-      assert.equal(await prisma.bookingSeat.count({ where: { showId: groupShow, seatLabel: winner === 0 ? "A3" : "A1" } }), 0);
+      assert.equal(await prisma.bookingSeat.count({ where: { showId: groupShow, seatLabel: winner === 0 ? "T-A3" : "T-A1" } }), 0);
       assert.equal((await request(0, `/waiting-room/${groupShow}`, users[winner].token)).body.waitingRoom.status, "not_joined");
       assert.equal((await request(0, `/waiting-room/${groupShow}`, users[2].token)).body.waitingRoom.status, "admitted");
       for (const customer of [0, 1, 2]) await request(0, `/waiting-room/${groupShow}/leave`, users[customer].token, { method: "POST" });
     });
     await t.test("two tabs cannot complete two different bookings in one checkout turn", async () => {
-      const turn = await groupTurn(0);
-      const results = await Promise.all([groupBook(0, ["A4"], turn, randomUUID(), 0), groupBook(0, ["A5"], turn, randomUUID(), 1)]);
+      const turn = await groupTurn(5);
+      const results = await Promise.all([groupBook(5, ["T-A4"], turn, randomUUID(), 0), groupBook(5, ["T-A5"], turn, randomUUID(), 1)]);
       assert.equal(results.filter((result) => result.status === 201).length, 1);
       const loser = results.find((result) => result.status !== 201)!;
       assert.ok(["TURN_USED", "ADMISSION_REQUIRED"].includes(loser.body.error.code));
       assert.equal(await prisma.booking.count({ where: { turnId: turn } }), 1);
-      assert.equal(await prisma.bookingSeat.count({ where: { showId: groupShow, seatLabel: { in: ["A4", "A5"] } } }), 1);
+      assert.equal(await prisma.bookingSeat.count({ where: { showId: groupShow, seatLabel: { in: ["T-A4", "T-A5"] } } }), 1);
+      await request(0, `/waiting-room/${groupShow}/leave`, users[5].token, { method: "POST" });
     });
     await t.test("group retries accept reordered seats and an old replay cannot release a newer turn", async () => {
-      const turn = await groupTurn(0); const key = randomUUID();
-      const results = await Promise.all([groupBook(0, ["A6", "A7"], turn, key, 0), groupBook(0, ["A7", "A6"], turn, key, 1)]);
+      const turn = await groupTurn(7); const key = randomUUID();
+      const results = await Promise.all([groupBook(7, ["T-A6", "T-A7"], turn, key, 0), groupBook(7, ["T-A7", "T-A6"], turn, key, 1)]);
       assert.deepEqual(results.map((result) => result.status).sort(), [200, 201]);
       assert.equal(results[0].body.booking.id, results[1].body.booking.id);
-      const next = await groupTurn(0); assert.notEqual(next, turn);
-      const replay = await groupBook(0, ["A6", "A7"], turn, key);
+      const next = await groupTurn(7); assert.notEqual(next, turn);
+      const replay = await groupBook(7, ["T-A6", "T-A7"], turn, key);
       assert.equal(replay.status, 200);
-      assert.equal((await request(0, `/waiting-room/${groupShow}`, users[0].token)).body.waitingRoom.turnId, next);
-      expectError(await groupBook(0, ["A15"], turn), 403, "ADMISSION_REQUIRED");
-      expectError(await groupBook(0, ["A6", "A15"], next), 409, "SEAT_UNAVAILABLE");
-      assert.equal(await prisma.bookingSeat.count({ where: { showId: groupShow, seatLabel: "A15" } }), 0);
+      assert.equal((await request(0, `/waiting-room/${groupShow}`, users[7].token)).body.waitingRoom.turnId, next);
+      expectError(await groupBook(7, ["T-A15"], turn), 403, "ADMISSION_REQUIRED");
+      expectError(await groupBook(7, ["T-A6", "T-A15"], next), 409, "SEAT_UNAVAILABLE");
+      assert.equal(await prisma.bookingSeat.count({ where: { showId: groupShow, seatLabel: "T-A15" } }), 0);
+      await request(0, `/waiting-room/${groupShow}/leave`, users[7].token, { method: "POST" });
     });
-    await t.test("six seats share one reference, itemized prices, and a server-calculated total", async () => {
-      const turn = await groupTurn(0);
-      const result = await groupBook(0, ["A8", "A9", "A10", "A11", "A12", "A13"], turn);
+    await t.test("four seats share one reference, itemized prices, and a server-calculated total", async () => {
+      const turn = await groupTurn(3);
+      const result = await groupBook(3, ["T-A8", "T-A9", "T-A10", "T-A11"], turn);
       assert.equal(result.status, 201);
-      assert.equal(result.body.booking.seatLabels.length, 6);
-      assert.equal(result.body.booking.priceInPaise, 210000);
+      assert.equal(result.body.booking.seatLabels.length, 4);
+      assert.equal(result.body.booking.priceInPaise, 140000);
       assert.ok(result.body.booking.seats.every((seat: { priceInPaise: number }) => seat.priceInPaise === 35000));
+      await request(0, `/waiting-room/${groupShow}/leave`, users[3].token, { method: "POST" });
+    });
+    await t.test("one customer can hold at most four tickets for a show, across all their bookings", async () => {
+      const first = await groupBook(4, ["T-A12", "T-A13", "T-A15"], await groupTurn(4));
+      assert.equal(first.status, 201);
+      const room = await request(0, `/waiting-room/${groupShow}`, users[4].token);
+      assert.deepEqual(room.body.tickets, { held: 3, limit: 4 });
+      const tooMany = await groupBook(4, ["T-A16", "T-A1"], await groupTurn(4));
+      expectError(tooMany, 409, "TICKET_LIMIT_REACHED");
+      assert.equal(await prisma.bookingSeat.count({ where: { showId: groupShow, seatLabel: "T-A16" } }), 0);
+      const turn = (await request(0, `/waiting-room/${groupShow}`, users[4].token)).body.waitingRoom.turnId;
+      assert.equal((await groupBook(4, ["T-A16"], turn)).status, 201);
+      // At the limit, the customer cannot even take a place in line, so the slot goes to someone else.
+      await request(0, `/waiting-room/${groupShow}/leave`, users[4].token, { method: "POST" });
+      const join = await request(0, `/waiting-room/${groupShow}/join`, users[4].token, { method: "POST" });
+      expectError(join, 409, "TICKET_LIMIT_REACHED");
+      assert.equal(await prisma.bookingSeat.count({ where: { showId: groupShow, booking: { userId: users[4].id } } }), 4);
     });
     await t.test("a durable release survives failure and worker retries never remove a newer checkout turn", async () => {
       const { releaseBookingTurn, startReleaseWorker } = await import("../src/booking-release.js");
       const { finishWaitingRoomTurn } = await import("../src/waiting-room.js");
-      const turn = await groupTurn(0);
+      const turn = await groupTurn(6);
       const booking = await prisma.booking.create({ data: {
-        userId: users[0].id, showId: groupShow, requestId: randomUUID(), turnId: turn, priceInPaise: 35000,
-        seats: { create: { seatLabel: "A14", priceInPaise: 35000 } },
-        release: { create: { userId: users[0].id, showId: groupShow, turnId: turn, startsAt: new Date(Date.now() + 86400000) } },
+        userId: users[6].id, showId: groupShow, requestId: randomUUID(), turnId: turn, priceInPaise: 35000,
+        seats: { create: { seatLabel: "T-A14", priceInPaise: 35000 } },
+        release: { create: { userId: users[6].id, showId: groupShow, turnId: turn, startsAt: new Date(Date.now() + 86400000) } },
       } });
       assert.equal(await releaseBookingTurn(booking.id, async () => { throw new Error("Simulated Redis outage"); }), false);
       assert.equal((await prisma.bookingRelease.findUniqueOrThrow({ where: { bookingId: booking.id } })).attempts, 1);
       assert.ok(await prisma.booking.findUnique({ where: { id: booking.id } }));
-      const next = await groupTurn(0); assert.notEqual(next, turn);
+      const next = await groupTurn(6); assert.notEqual(next, turn);
       await prisma.bookingRelease.update({ where: { bookingId: booking.id }, data: { nextAttemptAt: new Date(0) } });
       const stop = startReleaseWorker();
       try {
@@ -279,22 +303,24 @@ test("durable, isolated seat booking across independent API processes", async (t
           await new Promise((resolve) => setTimeout(resolve, 100));
         }
       } finally { await stop(); }
-      assert.equal((await request(0, `/waiting-room/${groupShow}`, users[0].token)).body.waitingRoom.turnId, next);
-      await Promise.all([finishWaitingRoomTurn(users[0].id, groupShow, new Date(Date.now() + 86400000), true, next), finishWaitingRoomTurn(users[0].id, groupShow, new Date(Date.now() + 86400000), true, next)]);
-      assert.equal((await request(0, `/waiting-room/${groupShow}`, users[0].token)).body.waitingRoom.status, "not_joined");
+      assert.equal((await request(0, `/waiting-room/${groupShow}`, users[6].token)).body.waitingRoom.turnId, next);
+      await Promise.all([finishWaitingRoomTurn(users[6].id, groupShow, new Date(Date.now() + 86400000), true, next), finishWaitingRoomTurn(users[6].id, groupShow, new Date(Date.now() + 86400000), true, next)]);
+      assert.equal((await request(0, `/waiting-room/${groupShow}`, users[6].token)).body.waitingRoom.status, "not_joined");
     });
 
     await t.test("database constraints independently reject duplicate ownership and invalid relationships", async () => {
-      const data = { userId: users[0].id, showId: mainShow, seats: { create: { seatLabel: "A16", priceInPaise: 35000 } }, requestId: randomUUID(), priceInPaise: 35000, currency: "INR" as const };
-      await assert.rejects(prisma.booking.create({ data: { ...data, seats: { create: { seatLabel: "A2", priceInPaise: 35000 } } } }), { code: "P2002" });
+      const data = { userId: users[0].id, showId: mainShow, seats: { create: { seatLabel: "T-A16", priceInPaise: 35000 } }, requestId: randomUUID(), priceInPaise: 35000, currency: "INR" as const };
+      await assert.rejects(prisma.booking.create({ data: { ...data, seats: { create: { seatLabel: "T-A2", priceInPaise: 35000 } } } }), { code: "P2002" });
       await assert.rejects(prisma.booking.create({ data: { ...data, requestId: replayKey } }), { code: "P2002" });
-      await assert.rejects(prisma.booking.create({ data: { ...data, showId: otherShow, seats: { create: { seatLabel: "A1", priceInPaise: 35000 } } } }), { code: "P2003" });
+      await assert.rejects(prisma.booking.create({ data: { ...data, showId: otherShow, seats: { create: { seatLabel: "T-A1", priceInPaise: 35000 } } } }), { code: "P2003" });
       await assert.rejects(prisma.booking.create({ data: { ...data, userId: randomUUID() } }), { code: "P2003" });
       await assert.rejects(prisma.booking.create({ data: { ...data, priceInPaise: -1 } }));
       await assert.rejects(prisma.user.delete({ where: { id: users[0].id } }), { code: "P2003" });
-      await assert.rejects(prisma.showSeat.create({ data: { showId: mainShow, label: "A1", row: "A", number: 1 } }), { code: "P2002" });
-      await assert.rejects(prisma.showSeat.create({ data: { showId: mainShow, label: "A98", row: "A", number: 99 } }));
-      assert.equal(await prisma.bookingSeat.count({ where: { showId: mainShow, seatLabel: "A16" } }), 0);
+      await assert.rejects(prisma.showSeat.create({ data: fixtureSeat(mainShow, "A", 1) }), { code: "P2002" });
+      await assert.rejects(prisma.showSeat.create({ data: { ...fixtureSeat(mainShow, "A", 99), label: "T-A98" } }));
+      // A seat must belong to a section that exists for the same show.
+      await assert.rejects(prisma.showSeat.create({ data: { showId: mainShow, sectionCode: "NOPE", row: "A", number: 50, label: "NOPE-A50" } }), { code: "P2003" });
+      assert.equal(await prisma.bookingSeat.count({ where: { showId: mainShow, seatLabel: "T-A16" } }), 0);
     });
   } finally {
     await Promise.allSettled(children.map(stopServer));
@@ -302,8 +328,9 @@ test("durable, isolated seat booking across independent API processes", async (t
       // Exact fixture IDs only. Bookings must be removed before their restricted parents.
       await prisma.booking.deleteMany({ where: { showId: { in: showIds } } });
       await prisma.showSeat.deleteMany({ where: { showId: { in: showIds } } });
+      await prisma.showSection.deleteMany({ where: { showId: { in: showIds } } });
       await prisma.show.deleteMany({ where: { id: { in: showIds } } });
-      await prisma.movie.deleteMany({ where: { id: movieId } });
+      await prisma.event.deleteMany({ where: { id: eventId } });
       await prisma.user.deleteMany({ where: { id: { in: users.map((user) => user.id) } } });
       await (await getRedis()).del(showIds.flatMap(waitingRoomKeys));
       await (await getRedis()).del(users.flatMap(({ id }) => [requestLimitKey(id, "waiting-room"), requestLimitKey(id, "booking")]));

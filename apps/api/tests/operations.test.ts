@@ -5,6 +5,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createServer, type Socket } from "node:net";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { fixtureEvent, fixtureSeat, fixtureSection, fixtureShow } from "./helpers/fixtures.js";
 
 const database = new URL(process.env.DATABASE_URL ?? "http://missing.invalid");
 const redisUrl = new URL(process.env.REDIS_URL ?? "redis://127.0.0.1:6380");
@@ -24,7 +25,7 @@ import { promisify } from "node:util";
 const execFileAsync = promisify(execFile);
 test("operator snapshots and authorization", async (t) => {
   const runId = randomUUID();
-  const movieId = `operations-${runId}`;
+  const eventId = `operations-${runId}`;
   const showIds = [`ops-main-${runId}`, `ops-other-${runId}`, `ops-past-${runId}`];
   const [mainShow, otherShow, pastShow] = showIds;
   const users = Array.from({ length: 4 }, (_, i) => ({ id: randomUUID(), email: `ops-${i}-${runId}@fairgate.test`, token: randomBytes(32).toString("base64url") }));
@@ -75,10 +76,10 @@ test("operator snapshots and authorization", async (t) => {
   try {
     const tomorrow = new Date(Date.now() + 86400000);
     await prisma.$transaction([
-      prisma.movie.create({ data: { id: movieId, title: "Operations fixture", synopsis: "Synthetic test", language: "English", durationMinutes: 100 } }),
-      prisma.show.createMany({ data: showIds.map((id) => ({ id, movieId, cinemaName: "Test cinema", screenName: "Test screen",
-        startsAt: id === pastShow ? new Date(Date.now() - 60000) : tomorrow, priceInPaise: 30000 })) }),
-      prisma.showSeat.createMany({ data: showIds.flatMap((showId) => [1, 2, 3, 4].map((number) => ({ showId, row: "A", number, label: `A${number}` }))) }),
+      prisma.event.create({ data: fixtureEvent(eventId, "Operations fixture") }),
+      prisma.show.createMany({ data: showIds.map((id) => fixtureShow(id, eventId, id === pastShow ? new Date(Date.now() - 60000) : tomorrow, 30000)) }),
+      prisma.showSection.createMany({ data: showIds.map((id) => fixtureSection(id, 30000)) }),
+      prisma.showSeat.createMany({ data: showIds.flatMap((showId) => [1, 2, 3, 4].map((number) => fixtureSeat(showId, "A", number))) }),
       prisma.user.createMany({ data: users.map(({ id, email }) => ({ id, email, name: "Operator test", passwordHash: "synthetic-no-login" })) }),
       prisma.session.createMany({ data: users.map(({ id, token }) => ({ userId: id, tokenHash: createHash("sha256").update(token).digest("hex"), expiresAt: tomorrow })) }),
     ]);
@@ -113,7 +114,7 @@ test("operator snapshots and authorization", async (t) => {
     await t.test("seat counts reflect a real booking and queue counts are shared without exposing customers", async () => {
       for (const user of [1, 2, 3]) assert.equal((await request(`/waiting-room/${mainShow}/join`, user, user % 2, { method: "POST" })).status, 200);
       const booking = await request("/bookings", 1, 0, { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ showId: mainShow, seatLabels: ["A1", "A2"], requestId: randomUUID() }) });
+        body: JSON.stringify({ showId: mainShow, seatLabels: ["T-A1", "T-A2"], requestId: randomUUID() }) });
       assert.equal(booking.status, 201);
       for (const server of [0, 1]) {
         const result = await request("/operations/shows", 0, server);
@@ -162,8 +163,7 @@ test("operator snapshots and authorization", async (t) => {
     await t.test("the snapshot is bounded to the next 50 shows in deterministic time order", async () => {
       const extra = Array.from({ length: 51 }, (_, i) => `ops-limit-${runId}-${String(i).padStart(2, "0")}`);
       showIds.push(...extra);
-      await prisma.show.createMany({ data: extra.map((id, i) => ({ id, movieId, cinemaName: "Test cinema", screenName: "Test screen",
-        startsAt: new Date(Date.now() + 3600000 + i * 1000), priceInPaise: 30000 })) });
+      await prisma.show.createMany({ data: extra.map((id, i) => fixtureShow(id, eventId, new Date(Date.now() + 3600000 + i * 1000), 30000)) });
       const result = await request("/operations/shows", 0);
       assert.equal(result.body.limit, 50); assert.equal(result.body.shows.length, 50); assert.equal(result.body.hasMore, true);
       const shows = result.body.shows as { id: string; startsAt: string }[];
@@ -177,8 +177,9 @@ test("operator snapshots and authorization", async (t) => {
     try {
       await prisma.booking.deleteMany({ where: { showId: { in: showIds } } });
       await prisma.showSeat.deleteMany({ where: { showId: { in: showIds } } });
+      await prisma.showSection.deleteMany({ where: { showId: { in: showIds } } });
       await prisma.show.deleteMany({ where: { id: { in: showIds } } });
-      await prisma.movie.deleteMany({ where: { id: movieId } });
+      await prisma.event.deleteMany({ where: { id: eventId } });
       await (await getRedis()).del(authLimitKeys("register", signupEmail));
       await prisma.user.deleteMany({ where: { email: { in: [...users.map((user) => user.email), signupEmail] } } });
       await (await getRedis()).del([...showIds.flatMap(waitingRoomKeys), ...users.flatMap(({ id }) => [requestLimitKey(id, "waiting-room"), requestLimitKey(id, "booking")])]);

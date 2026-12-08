@@ -2,42 +2,58 @@ import { randomUUID } from "node:crypto";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { WaitingRoom } from "../../../components/waiting-room";
-import { MoviePoster } from "../../../components/movie-poster";
+import { EventArt } from "../../../components/event-art";
+import { SaleCountdown } from "../../../components/sale-countdown";
+import { StadiumMap } from "../../../components/stadium-map";
 import { BookTicketsButton } from "../../../components/book-tickets-button";
 import { getCurrentUser } from "../../../lib/auth";
 import { getShow } from "../../../lib/bookings";
 import { readWaitingRoom } from "../../../lib/waiting-room";
 import { formatPrice, formatShowTime } from "../../../lib/format";
 
-export const metadata = { title: "Choose your seats" };
+export const metadata = { title: "Get tickets" };
 export default async function ShowPage({ params, searchParams }: {
   params: Promise<{ showId: string }>; searchParams: Promise<{ entry?: string }>;
 }) {
   const { showId } = await params;
   const data = await getShow(showId);
   if (!data) notFound();
-  const { show, seats } = data;
+  const { show, sections, seats, serverTime, ticketLimit } = data;
   const user = await getCurrentUser();
-  const started = new Date(show.startsAt).getTime() <= Date.now();
+  const now = Date.parse(serverTime);
+  const started = Date.parse(show.startsAt) <= now;
+  const saleOpen = Date.parse(show.saleOpensAt) <= now;
   const availableCount = seats.filter((seat) => seat.available).length;
+  const bookable = !started && saleOpen && availableCount > 0;
   // Viewing/prefetching this page never joins the line.
-  const waitingRoom = user && !started && availableCount > 0 ? await readWaitingRoom(showId) : undefined;
+  const waitingRoom = user && bookable ? await readWaitingRoom(showId) : undefined;
   const entryFailed = (await searchParams).entry === "unavailable";
   return <>
-    <Link className="back-link" href={`/movies/${show.movieId}`}>← All showtimes</Link>
-    <div className="checkout-heading"><div className="checkout-poster"><MoviePoster title={show.movieTitle} path={show.posterPath} /></div>
-      <div><p className="eyebrow">YOUR MOVIE NIGHT</p><h1>{show.movieTitle}</h1><p>{show.cinemaName} · {show.screenName}</p><p><time dateTime={show.startsAt}>{formatShowTime(show.startsAt)}</time> (IST)</p></div>
+    <Link className="back-link" href={`/events/${show.eventId}`}>← All dates</Link>
+    <div className="checkout-heading">
+      <div className="checkout-art"><EventArt category={show.category} title={show.title} size="small" /></div>
+      <div><p className="eyebrow">{show.competition.toUpperCase()}</p><h1>{show.title}</h1>
+        <p>{show.venueName}, {show.city}</p><p><time dateTime={show.startsAt}>{formatShowTime(show.startsAt)}</time> (IST)</p></div>
     </div>
     <section className="notice seating-panel" aria-labelledby="seating-heading">
-      <div className="section-heading"><div><p className="eyebrow">THE BEST SEAT IS YOURS</p><h2 id="seating-heading">Settle into your seats</h2></div><p>{availableCount} available · {formatPrice(show.priceInPaise)} each</p></div>
-      <p className="demo-booking-note">Demo tickets · Up to 6 seats per booking · No payment</p>
-      {entryFailed && waitingRoom?.waitingRoom?.status !== "admitted" && waitingRoom?.waitingRoom?.status !== "waiting" && <p className="form-error" role="alert">We couldn’t add you to checkout. The waiting room may be full or temporarily unavailable. Please try Book tickets again shortly.</p>}
-      {user && !started && availableCount > 0 ? <WaitingRoom key={show.id} showId={show.id} movieId={show.movieId} seats={seats}
-        priceInPaise={show.priceInPaise} initialRequestId={randomUUID()} initialResult={waitingRoom!} /> : <div className="booking-empty">
-        <div className="cinema-screen">ALL EYES THIS WAY</div>
-        <div className="seat-map-scroll" role="region" aria-label="Seat availability preview" tabIndex={0}><div className="seat-grid">{seats.map((seat) => <span key={seat.label} className={seat.available ? "seat" : "seat seat-booked"} aria-label={`Seat ${seat.label}, ${seat.available ? "available" : "booked"}`}>{seat.label}</span>)}</div></div>
-        {started ? <p>This show has started. Booking is closed.</p> : availableCount === 0 ? <p>This show is sold out. Choose another showtime.</p> : <><p>Sign in to choose seats for your group.</p><BookTicketsButton showId={show.id} /></>}
-        {(started || availableCount === 0) && <Link className="button" href={`/movies/${show.movieId}`}>Choose another showtime</Link>}
+      <div className="section-heading"><div><p className="eyebrow">CHOOSE YOUR STAND</p><h2 id="seating-heading">Get your tickets</h2></div>
+        <p>{availableCount} of {seats.length} seats left · from {formatPrice(show.priceInPaise)}</p></div>
+      <p className="demo-booking-note">Demo tickets · Up to {ticketLimit} tickets per customer for this event · No payment</p>
+      {entryFailed && waitingRoom?.waitingRoom?.status !== "admitted" && waitingRoom?.waitingRoom?.status !== "waiting" && <p className="form-error" role="alert">We couldn’t add you to the queue. It may be full, not open yet, or temporarily unavailable. Please try again shortly.</p>}
+      {user && bookable ? <WaitingRoom key={show.id} showId={show.id} eventId={show.eventId} category={show.category} sections={sections} seats={seats}
+        ticketLimit={ticketLimit} initialRequestId={randomUUID()} initialResult={waitingRoom!} /> : <div className="booking-empty">
+        {!started && !saleOpen && <div className="presale">
+          <h3>Tickets go on sale soon</h3>
+          <SaleCountdown opensAt={show.saleOpensAt} serverTime={serverTime} size="large" refreshWhenOpen>
+            <p role="status">The sale is open. Loading the queue…</p>
+          </SaleCountdown>
+          <p>When the countdown ends, everyone can join the queue at the same moment. Turns are handed out in the order people join, so keep this page open.</p>
+          {!user && <p><Link href={`/login?returnTo=${encodeURIComponent(`/shows/${show.id}`)}`}>Sign in now</Link> so you’re ready when the sale opens.</p>}
+        </div>}
+        <StadiumMap category={show.category} sections={sections} seats={seats} />
+        {started ? <p>This event has started. Booking is closed.</p> : availableCount === 0 ? <p>This event is sold out. Choose another date.</p>
+          : saleOpen && <><p>Sign in to join the queue for this event.</p><BookTicketsButton showId={show.id} /></>}
+        {(started || availableCount === 0) && <Link className="button" href={`/events/${show.eventId}`}>Choose another date</Link>}
       </div>}
     </section>
   </>;

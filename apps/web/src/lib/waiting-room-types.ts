@@ -14,4 +14,6 @@ export interface WaitingRoomResult {
   signInRequired?: boolean;
   closed?: boolean;
   retryAfterSeconds?: number;
+  // How many tickets this customer already holds for the show, and the most they may hold.
+  tickets?: { held: number; limit: number };
 }

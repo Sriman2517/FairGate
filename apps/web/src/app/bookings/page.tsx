@@ -1,4 +1,4 @@
-import { MoviePoster } from "../../components/movie-poster";
+import { EventArt } from "../../components/event-art";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { AuthenticationRequired, getBookings, type Booking } from "../../lib/bookings";
@@ -25,16 +25,17 @@ export default async function BookingsPage() {
       {bookings.length === 0 ? (
         <section className="notice">
           <h2>No bookings yet</h2>
-          <p>Find a film, choose a showtime, and book your first demo seat.</p>
-          <p><Link href="/">Browse movies</Link></p>
+          <p>Pick an event, wait for your turn, and book your first demo tickets.</p>
+          <p><Link href="/">Browse events</Link></p>
         </section>
       ) : (
         <ul className="show-list" aria-label="Your bookings">
           {bookings.map((booking) => (
             <li className="show-row" key={booking.id}>
-              <div className="booking-list-film"><div className="booking-list-poster"><MoviePoster title={booking.show.movieTitle} path={booking.show.posterPath} /></div><div>
-                <h2 className="booking-movie-title">{booking.show.movieTitle}</h2>
-                <p className="screen-name">{booking.show.cinemaName} · {booking.show.screenName} · Seats {booking.seatLabels.join(", ")}</p>
+              <div className="booking-list-film"><div className="booking-list-art"><EventArt category={booking.show.category} title={booking.show.title} size="small" /></div><div>
+                <p className="opening-category">{booking.show.eventTitle}</p>
+                <h2 className="booking-movie-title">{booking.show.title}</h2>
+                <p className="screen-name">{booking.show.venueName}, {booking.show.city} · {booking.seatLabels.length} {booking.seatLabels.length === 1 ? "ticket" : "tickets"}: {booking.seatLabels.join(", ")}</p>
                 <p><time dateTime={booking.show.startsAt}>{formatShowTime(booking.show.startsAt)}</time> (IST)</p></div>
               </div>
               <div className="show-booking-link">

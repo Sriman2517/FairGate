@@ -18,7 +18,7 @@ export default async function OperationsPage() {
       <p className="eyebrow">OPERATOR ACCESS</p>
       <h1>This page is for FairGate operators</h1>
       <p>Your account does not have access to show operations.</p>
-      <Link className="back-link" href="/">Browse movies</Link>
+      <Link className="back-link" href="/">Browse events</Link>
     </section>
   );
 
@@ -26,8 +26,8 @@ export default async function OperationsPage() {
     <section>
       <div className="page-heading">
         <p className="eyebrow">FAIRGATE OPERATIONS</p>
-        <h1>Shows at a glance</h1>
-        <p>Seat inventory and checkout activity for upcoming shows.</p>
+        <h1>Events at a glance</h1>
+        <p>Seat inventory and checkout activity for upcoming events.</p>
       </div>
       <div className="operations-toolbar">
         <div>
@@ -46,7 +46,7 @@ export default async function OperationsPage() {
             <thead><tr><th scope="col">Show</th><th scope="col">Available seats</th><th scope="col">Booked seats</th><th scope="col">Total seats</th><th scope="col">Waiting customers</th><th scope="col">Active turns / capacity</th></tr></thead>
             <tbody>{snapshot.shows.map((show) => (
               <tr key={show.id}>
-                <th scope="row"><Link href={`/shows/${encodeURIComponent(show.id)}`}>{show.movieTitle}</Link><span>{show.cinemaName} · {show.screenName}</span><time dateTime={show.startsAt}>{formatShowTime(show.startsAt)}</time></th>
+                <th scope="row"><Link href={`/shows/${encodeURIComponent(show.id)}`}>{show.title}</Link><span>{show.eventTitle} · {show.venueName}, {show.city}</span><time dateTime={show.startsAt}>{formatShowTime(show.startsAt)}</time>{Date.parse(show.saleOpensAt) > Date.parse(snapshot.inventoryObservedAt) && <span>Sale opens {formatShowTime(show.saleOpensAt)}</span>}</th>
                 <td>{show.availableSeats}</td><td>{show.bookedSeats}</td><td>{show.totalSeats}</td>
                 <td>{show.waitingCustomers ?? "Unknown"}</td><td>{show.activeTurns ?? "Unknown"} / {show.checkoutCapacity}</td>
               </tr>

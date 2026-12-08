@@ -59,7 +59,7 @@ These commands write to the database selected by `.env.deploy`. Verify that it n
 
 Migrations are an explicit release step. They do not run during a Docker build or normal API startup. Apply the matching schema before deploying application code that needs it. For an incompatible schema change, plan a maintenance window; a code rollback does not reverse a database migration.
 
-The seed schedules the next seven days of demo screenings, and the API tops this up on startup and every six hours, so the live demo does not run out of future shows. It only inserts missing shows and seats; existing screenings and their bookings are never changed.
+The seed schedules the next seven days of demo events, and the API also creates the events and tops up shows on startup and every six hours, so the live demo does not run out of future dates. It only inserts missing shows, sections, and seats; existing shows and their bookings are never changed. Run `db:deploy` before starting the new API: the `events_and_sections` migration turns old movies into unlisted events and moves old seats into a "General" section (labels change from `A1` to `GEN-A1`) without deleting any booking.
 
 ## Render API settings
 
@@ -103,7 +103,7 @@ Vercel can deploy automatically on connected-branch pushes. Coordinate frontend 
 npm run deploy:check -- --api https://fairgate-4g7l.onrender.com --web https://fair-gate-web.vercel.app
 ```
 
-This read-only check verifies API readiness, a nonempty catalogue, the homepage, sign-in form, and three poster assets. It retries readiness for up to 90 seconds to allow a sleeping service to wake. It does not create accounts or bookings.
+This read-only check verifies API readiness, a nonempty catalogue, the homepage, and sign-in form. It retries readiness for up to 90 seconds to allow a sleeping service to wake. It does not create accounts or bookings.
 
 For a release affecting booking behavior, also check in the HTTPS website:
 
@@ -127,7 +127,7 @@ Live bookings consume demo seats. Use deliberate test accounts, and do not reset
 | API starts but `/ready` returns `503` | Check PostgreSQL and Redis credentials, TLS, availability, and service logs |
 | First page load fails after inactivity | Open API readiness, allow the free service to wake, then retry; the website has a bounded API deadline |
 | Website cannot reach the API | Verify Vercel's Production `FAIRGATE_API_URL`, then redeploy if environment settings changed |
-| `/` returns `404` on the API | The API root is not the website; use `/health`, `/ready`, or `/movies` |
+| `/` returns `404` on the API | The API root is not the website; use `/health`, `/ready`, or `/events` |
 
 When source changes, rebuild the tools image before rerunning it. Old image tags continue to contain old code until rebuilt. `No pending migrations to apply` is a successful migration result. An npm update notice is informational.
 

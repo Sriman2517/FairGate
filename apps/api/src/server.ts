@@ -4,7 +4,7 @@ import { readApiConfig } from "./config.js";
 import { prisma } from "./db.js";
 import { closeRedis } from "./redis.js";
 import { createShutdown, lifecycle } from "./lifecycle.js";
-import { scheduleDemoShows } from "./demo-catalogue.js";
+import { scheduleDemoShows, upsertDemoEvents } from "./demo-catalogue.js";
 
 const { host, port } = readApiConfig();
 
@@ -15,9 +15,10 @@ server.headersTimeout = 10_000;
 server.requestTimeout = 15_000;
 server.setTimeout(30_000, (socket) => socket.destroy());
 const stopReleases = startReleaseWorker();
-// Keep a week of demo showtimes ahead of today. A failure only delays new showtimes.
+// Keep a week of demo events ahead of today. A failure only delays new shows.
+// The events themselves are upserted first, so a fresh deploy works without running the seed.
 function scheduleShows() {
-  scheduleDemoShows(prisma).then((shows) => console.info(JSON.stringify({ event: "demo_shows_scheduled", shows })),
+  upsertDemoEvents(prisma).then(() => scheduleDemoShows(prisma)).then((shows) => console.info(JSON.stringify({ event: "demo_shows_scheduled", shows })),
     () => console.error(JSON.stringify({ event: "demo_shows_schedule_failed" })));
 }
 scheduleShows();

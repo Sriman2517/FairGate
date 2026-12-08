@@ -43,24 +43,18 @@ try {
   const { api, web } = parseArguments();
   console.log("Checking API readiness; a sleeping free service may need about a minute...");
   await waitUntilReady(api);
-  const catalogue = await get(`${api}/movies`);
+  const catalogue = await get(`${api}/events`);
   assert.equal(catalogue.status, 200, "Catalogue must respond successfully.");
-  const { movies } = await catalogue.json();
-  assert.ok(Array.isArray(movies) && movies.length > 0, "Seed the demo catalogue before verifying deployment.");
+  const { events } = await catalogue.json();
+  assert.ok(Array.isArray(events) && events.length > 0, "Seed the demo catalogue before verifying deployment.");
   const homepage = await get(web);
   assert.equal(homepage.status, 200);
   const html = await homepage.text();
-  assert.ok(html.includes("Back on the big screen"), "The website did not render the catalogue.");
+  assert.ok(html.includes("Big events, fair tickets"), "The website did not render the catalogue.");
   const login = await get(`${web}/login`);
   assert.equal(login.status, 200);
   assert.ok((await login.text()).includes('name="email"'), "The sign-in form did not render.");
-  for (const name of ["rrr", "interstellar", "dune-part-two"]) {
-    const poster = await get(`${web}/posters/${name}.jpg`);
-    assert.equal(poster.status, 200);
-    assert.match(poster.headers.get("content-type") ?? "", /^image\//);
-    await poster.arrayBuffer();
-  }
-  console.log("PASS readiness, nonempty catalogue, homepage, sign-in form, and all three posters.");
+  console.log("PASS readiness, nonempty catalogue, homepage, and sign-in form.");
   console.log("Next: verify HTTPS sign-in, group booking, and queue handoff using docs/deployment.md.");
 } catch (error) {
   console.error(error instanceof assert.AssertionError || (error instanceof Error && error.message.startsWith("API readiness"))

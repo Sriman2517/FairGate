@@ -18,7 +18,7 @@ export default async function AccountPage() {
       </dl>
       <p>You’re signed in. Choose a film or revisit your demo tickets.</p>
       <p><Link href="/bookings">My bookings</Link></p>
-      <p><Link href="/">Browse movies</Link></p>
+      <p><Link href="/">Browse events</Link></p>
       <LogoutForm />
     </section>
   );

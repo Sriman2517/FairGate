@@ -81,19 +81,19 @@ try {
       email: `container-${i}-${suffix}@fairgate.test`, password: `Container test password ${suffix}` });
     assert.equal(result.status, 201); users.push(result.data.session.token);
   }
-  // The seed schedules rolling showtimes; book the first upcoming one.
-  const showId = (await request("/movies/rrr/shows")).data.shows[0].id;
+  // The seed schedules rolling events; book the first IPL match that is already on sale.
+  const showId = (await request("/events/ipl/shows")).data.shows.find((show) => Date.parse(show.saleOpensAt) <= Date.now()).id;
   const turns = [];
   for (const token of users) turns.push((await request(`/waiting-room/${showId}/join`, token, {})).data.waitingRoom);
   assert.deepEqual(turns.map((turn) => turn.status), ["admitted", "admitted", "waiting"]);
-  const input = { showId, seatLabels: ["A1", "A2"], requestId: randomUUID(), turnId: turns[0].turnId };
+  const input = { showId, seatLabels: ["S-A1", "S-A2"], requestId: randomUUID(), turnId: turns[0].turnId };
   const booked = await request("/bookings", users[0], input);
-  assert.equal(booked.status, 201); assert.deepEqual(booked.data.booking.seatLabels, ["A1", "A2"]);
+  assert.equal(booked.status, 201); assert.deepEqual(booked.data.booking.seatLabels, ["S-A1", "S-A2"]);
   assert.equal((await request(`/waiting-room/${showId}`, users[0])).data.waitingRoom.status, "not_joined");
   assert.equal((await request(`/waiting-room/${showId}`, users[2])).data.waitingRoom.status, "admitted");
-  const conflict = await request("/bookings", users[1], { ...input, seatLabels: ["A2", "A3"], requestId: randomUUID(), turnId: turns[1].turnId });
+  const conflict = await request("/bookings", users[1], { ...input, seatLabels: ["S-A2", "S-A3"], requestId: randomUUID(), turnId: turns[1].turnId });
   assert.equal(conflict.status, 409); assert.equal(conflict.data.error.code, "SEAT_UNAVAILABLE");
-  assert.ok((await request(`/shows/${showId}`)).data.seats.find((seat) => seat.label === "A3").available);
+  assert.ok((await request(`/shows/${showId}`)).data.seats.find((seat) => seat.label === "S-A3").available);
   // The initial seed exercised DATABASE_URL fallback. Now prove that the seed
   // prefers the migration URL and preserves an existing booking on a repeat run.
   await command(["run", "--rm", "--network", network, ...env,
@@ -102,14 +102,14 @@ try {
     tools, "npm", "run", "db:seed"]);
   const reseededSeats = (await request(`/shows/${showId}`)).data.seats;
   assert.equal(reseededSeats.length, 32);
-  for (const label of ["A1", "A2"]) assert.equal(reseededSeats.find((seat) => seat.label === label).available, false);
+  for (const label of ["S-A1", "S-A2"]) assert.equal(reseededSeats.find((seat) => seat.label === label).available, false);
   await command(["restart", "--time", "15", names.api]);
   // Docker may assign a new ephemeral host port when a container restarts.
   const restartedBinding = await command(["port", names.api, "8080/tcp"]);
   assert.match(restartedBinding, /^127\.0\.0\.1:\d+$/);
   api = `http://${restartedBinding}`;
   await eventually(async () => assert.equal((await request("/ready")).status, 200));
-  const replay = await request("/bookings", users[0], { ...input, seatLabels: ["A2", "A1"] });
+  const replay = await request("/bookings", users[0], { ...input, seatLabels: ["S-A2", "S-A1"] });
   assert.equal(replay.status, 200); assert.equal(replay.data.booking.id, booked.data.booking.id);
   await command(["stop", "--time", "15", names.api]);
   assert.ok((await command(["logs", names.api])).includes('"event":"server_stopped","clean":true'));
