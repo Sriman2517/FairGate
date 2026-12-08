@@ -8,7 +8,7 @@ export interface OperationsSnapshot {
   limit: number;
   hasMore: boolean;
   shows: {
-    id: string; movieTitle: string; cinemaName: string; screenName: string; startsAt: string;
+    id: string; eventTitle: string; title: string; venueName: string; city: string; startsAt: string; saleOpensAt: string;
     totalSeats: number; bookedSeats: number; availableSeats: number;
     waitingCustomers: number | null; activeTurns: number | null; checkoutCapacity: number;
   }[];

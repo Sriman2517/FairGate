@@ -5,6 +5,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { cpus } from "node:os";
 import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
+import { fixtureEvent, fixtureSeat, fixtureSection, fixtureShow } from "../tests/helpers/fixtures.js";
 import { concurrentMap, readTrafficOptions, requireLocalServices, summarize, type Sample } from "./traffic-metrics.js";
 
 class ScenarioFailure extends Error {}
@@ -18,7 +19,7 @@ async function main() {
   const { waitingRoomKeys, waitingRoomRules } = await import("../src/waiting-room.js");
   const { requestLimitKey } = await import("../src/request-limits.js");
   const runId = randomUUID();
-  const movieId = `traffic-${runId}`;
+  const eventId = `traffic-${runId}`;
   const showId = `traffic-show-${runId}`;
   const warmupShowId = `traffic-warmup-${runId}`;
   const showIds = [showId, warmupShowId];
@@ -95,9 +96,10 @@ async function main() {
     console.log(`Local traffic simulation ${runId}: ${config.customers} customers, join concurrency ${config.joinConcurrency}, two API processes.`);
     const tomorrow = new Date(Date.now() + 86400000);
     await prisma.$transaction([
-      prisma.movie.create({ data: { id: movieId, title: "Traffic simulation fixture", synopsis: "Temporary local experiment", language: "English", durationMinutes: 100 } }),
-      prisma.show.createMany({ data: showIds.map((id) => ({ id, movieId, cinemaName: "Test cinema", screenName: "Test screen", startsAt: tomorrow, priceInPaise: 30000 })) }),
-      prisma.showSeat.createMany({ data: showIds.flatMap((id) => [1, 2].map((number) => ({ showId: id, row: "A", number, label: `A${number}` }))) }),
+      prisma.event.create({ data: fixtureEvent(eventId, "Traffic simulation fixture") }),
+      prisma.show.createMany({ data: showIds.map((id) => fixtureShow(id, eventId, tomorrow, 30000)) }),
+      prisma.showSection.createMany({ data: showIds.map((id) => fixtureSection(id, 30000)) }),
+      prisma.showSeat.createMany({ data: showIds.flatMap((id) => [1, 2].map((number) => fixtureSeat(id, "A", number))) }),
       prisma.user.createMany({ data: users.map(({ id, email }) => ({ id, email, name: "Traffic fixture", passwordHash: "synthetic-no-login" })) }),
       prisma.session.createMany({ data: users.map(({ id, token }) => ({ userId: id, tokenHash: createHash("sha256").update(token).digest("hex"), expiresAt: tomorrow })) }),
     ]);
@@ -127,13 +129,13 @@ async function main() {
     console.log("Racing the two admitted customers for A1, then retrying the winning request...");
     const intentions = admitted.map((customer) => ({ userIndex: customer.userIndex, requestId: randomUUID() }));
     const race = await measure("seat-race", () => concurrentMap(2, 2, (index) => request(intentions[index].userIndex, index, "/bookings", "seat-race",
-      { showId, seatLabel: "A1", requestId: intentions[index].requestId })));
+      { showId, seatLabel: "T-A1", requestId: intentions[index].requestId })));
     check(race.filter((result) => result.status === 201).length === 1 && race.filter((result) => result.status === 409 && result.data.error?.code === "SEAT_UNAVAILABLE").length === 1,
       "The seat race returns one booking and one seat conflict");
     const winnerIndex = race.findIndex((result) => result.status === 201);
     const winner = intentions[winnerIndex];
     const replays = await measure("replay", () => concurrentMap(10, 5, (index) => request(winner.userIndex, index % 2, "/bookings", "replay",
-      { showId, seatLabel: "A1", requestId: winner.requestId })));
+      { showId, seatLabel: "T-A1", requestId: winner.requestId })));
     check(replays.every((result) => result.status === 200 && result.data.booking?.id === race[winnerIndex].data.booking?.id), "All ten retries return the original booking across both APIs");
     check(await prisma.booking.count({ where: { showId } }) === 1, "PostgreSQL contains exactly one booking for the experiment");
     signal.throwIfAborted();
@@ -147,8 +149,9 @@ async function main() {
       await prisma.$transaction([
         prisma.booking.deleteMany({ where: { showId: { in: showIds } } }),
         prisma.showSeat.deleteMany({ where: { showId: { in: showIds } } }),
+        prisma.showSection.deleteMany({ where: { showId: { in: showIds } } }),
         prisma.show.deleteMany({ where: { id: { in: showIds } } }),
-        prisma.movie.deleteMany({ where: { id: movieId } }),
+        prisma.event.deleteMany({ where: { id: eventId } }),
         prisma.user.deleteMany({ where: { id: { in: users.map((user) => user.id) } } }),
       ]);
       await (await getRedis()).del([...showIds.flatMap(waitingRoomKeys), ...users.flatMap(({ id }) => [requestLimitKey(id, "waiting-room"), requestLimitKey(id, "booking")])]);

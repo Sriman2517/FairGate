@@ -5,6 +5,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createServer, type Socket } from "node:net";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { fixtureEvent, fixtureSeat, fixtureSection, fixtureShow } from "./helpers/fixtures.js";
 
 const database = new URL(process.env.DATABASE_URL ?? "http://missing.invalid");
 const redisUrl = new URL(process.env.REDIS_URL ?? "redis://127.0.0.1:6380");
@@ -20,9 +21,9 @@ const { requestLimitKey } = await import("../src/request-limits.js");
 
 test("shared FIFO waiting room and enforced checkout admission", async (t) => {
   const runId = randomUUID();
-  const movieId = `queue-test-${runId}`;
-  const showIds = ["order", "race", "other", "past", "empty", "limit", "booking", "leave", "leave-race", "leave-booking"].map((name) => `${name}-${runId}`);
-  const [orderShow, raceShow, otherShow, pastShow, emptyShow, limitShow, bookingShow, leaveShow, leaveRaceShow, leaveBookingShow] = showIds;
+  const eventId = `queue-test-${runId}`;
+  const showIds = ["order", "race", "other", "past", "empty", "limit", "booking", "leave", "leave-race", "leave-booking", "presale"].map((name) => `${name}-${runId}`);
+  const [orderShow, raceShow, otherShow, pastShow, emptyShow, limitShow, bookingShow, leaveShow, leaveRaceShow, leaveBookingShow, presaleShow] = showIds;
   const users = Array.from({ length: 30 }, (_unused, index) => ({
     id: randomUUID(), email: `queue-${index}-${runId}@fairgate.test`, token: randomBytes(32).toString("base64url"),
   }));
@@ -76,7 +77,7 @@ test("shared FIFO waiting room and enforced checkout admission", async (t) => {
   }
   function book(customer: number, showId: string, requestId = randomUUID(), server = customer % 2, extras = {}) {
     return request(server, "/bookings", customer, { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ showId, seatLabel: "A1", requestId, ...extras }) });
+      body: JSON.stringify({ showId, seatLabel: "T-A1", requestId, ...extras }) });
   }
   function error(result: Awaited<ReturnType<typeof request>>, status: number, code: string) {
     assert.equal(result.status, status); assert.equal(result.body.error.code, code);
@@ -85,12 +86,10 @@ test("shared FIFO waiting room and enforced checkout admission", async (t) => {
   try {
     const tomorrow = new Date(Date.now() + 86400000);
     await prisma.$transaction([
-      prisma.movie.create({ data: { id: movieId, title: "Waiting-room test", synopsis: "Synthetic fixture", language: "English", durationMinutes: 100 } }),
-      prisma.show.createMany({ data: showIds.map((id) => ({ id, movieId, cinemaName: "Test cinema", screenName: "Test screen",
-        startsAt: id === pastShow ? new Date(Date.now() - 60000) : tomorrow, priceInPaise: 30000 })) }),
-      prisma.showSeat.createMany({ data: showIds.filter((id) => id !== emptyShow).flatMap((showId) => [1, 2].map((number) => ({
-        showId, label: `A${number}`, row: "A", number,
-      }))) }),
+      prisma.event.create({ data: fixtureEvent(eventId, "Waiting-room test") }),
+      prisma.show.createMany({ data: showIds.map((id) => fixtureShow(id, eventId, id === pastShow ? new Date(Date.now() - 60000) : tomorrow, 30000)) }),
+      prisma.showSection.createMany({ data: showIds.map((id) => fixtureSection(id, 30000)) }),
+      prisma.showSeat.createMany({ data: showIds.filter((id) => id !== emptyShow).flatMap((showId) => [1, 2].map((number) => fixtureSeat(showId, "A", number))) }),
       // Sessions are the fixture's auth boundary; these accounts cannot log in with a password.
       prisma.user.createMany({ data: users.map(({ id, email }) => ({ id, email, name: "Queue test", passwordHash: "synthetic-no-password-login" })) }),
       prisma.session.createMany({ data: users.map(({ id, token }) => ({ userId: id,
@@ -105,6 +104,11 @@ test("shared FIFO waiting room and enforced checkout admission", async (t) => {
       error(await room(0, `missing-${runId}`, true), 404, "SHOW_NOT_FOUND");
       error(await room(0, pastShow, true), 409, "SHOW_STARTED");
       error(await room(0, emptyShow, true), 409, "SHOW_SOLD_OUT");
+      // Nobody can take a place in line, or book, before the sale opens.
+      await prisma.show.update({ where: { id: presaleShow }, data: { saleOpensAt: new Date(Date.now() + 3_600_000) } });
+      error(await room(9, presaleShow, true), 409, "SALE_NOT_OPEN");
+      assert.equal((await room(9, presaleShow)).body.waitingRoom.status, "not_joined");
+      error(await book(9, presaleShow, randomUUID(), 0), 409, "SALE_NOT_OPEN");
       assert.equal((await room(0)).body.waitingRoom.status, "not_joined");
       error(await book(0, orderShow, randomUUID(), 0, { admitted: true, userId: users[1].id }), 403, "ADMISSION_REQUIRED");
       assert.equal(await prisma.booking.count({ where: { showId: orderShow } }), 0);
@@ -186,13 +190,13 @@ test("shared FIFO waiting room and enforced checkout admission", async (t) => {
       assert.equal(await redis.zCard(waitingRoomKeys(bookingShow)[1]), 0);
       await redis.zAdd(waitingRoomKeys(bookingShow)[1], { score: 0, value: users[0].id });
       assert.equal((await book(0, bookingShow, requestId)).body.booking.id, created.body.booking.id);
-      error(await book(0, bookingShow, randomUUID(), 0, { seatLabel: "A2" }), 403, "ADMISSION_REQUIRED");
+      error(await book(0, bookingShow, randomUUID(), 0, { seatLabel: "T-A2" }), 403, "ADMISSION_REQUIRED");
       await new Promise<void>((resolve) => silentRedis.listen(0, "127.0.0.1", resolve));
       const address = silentRedis.address(); assert.ok(address && typeof address !== "string");
       servers.push(await startServer(`redis://127.0.0.1:${address.port}`));
       const failingServer = servers.length - 1;
       const began = Date.now();
-      const unavailable = await book(0, bookingShow, randomUUID(), failingServer, { seatLabel: "A2" });
+      const unavailable = await book(0, bookingShow, randomUUID(), failingServer, { seatLabel: "T-A2" });
       error(unavailable, 503, "WAITING_ROOM_UNAVAILABLE");
       assert.equal(unavailable.retryAfter, "5"); assert.ok(Date.now() - began < 6000, "A silent Redis must time out.");
       const replay = await book(0, bookingShow, requestId, failingServer);
@@ -254,8 +258,8 @@ test("shared FIFO waiting room and enforced checkout admission", async (t) => {
       assert.equal((await leave(4, leaveBookingShow)).body.waitingRoom.status, "not_joined");
       const replay = await book(4, leaveBookingShow, requestId, 1);
       assert.equal(replay.status, 200); assert.equal(replay.body.booking.id, created.body.booking.id);
-      error(await book(4, leaveBookingShow, randomUUID(), 0, { seatLabel: "A2" }), 403, "ADMISSION_REQUIRED");
-      assert.equal((await book(6, leaveBookingShow, randomUUID(), 0, { seatLabel: "A2" })).status, 201);
+      error(await book(4, leaveBookingShow, randomUUID(), 0, { seatLabel: "T-A2" }), 403, "ADMISSION_REQUIRED");
+      assert.equal((await book(6, leaveBookingShow, randomUUID(), 0, { seatLabel: "T-A2" })).status, 201);
       assert.equal(await prisma.booking.count({ where: { showId: leaveBookingShow, userId: users[4].id } }), 1);
     });
     await t.test("closed and sold-out shows allow removal without admitting another customer", async () => {
@@ -293,8 +297,9 @@ test("shared FIFO waiting room and enforced checkout admission", async (t) => {
     try {
       await prisma.booking.deleteMany({ where: { showId: { in: showIds } } });
       await prisma.showSeat.deleteMany({ where: { showId: { in: showIds } } });
+      await prisma.showSection.deleteMany({ where: { showId: { in: showIds } } });
       await prisma.show.deleteMany({ where: { id: { in: showIds } } });
-      await prisma.movie.deleteMany({ where: { id: movieId } });
+      await prisma.event.deleteMany({ where: { id: eventId } });
       await prisma.user.deleteMany({ where: { id: { in: users.map((user) => user.id) } } });
       await (await getRedis()).del(showIds.flatMap(waitingRoomKeys));
       await (await getRedis()).del(users.flatMap(({ id }) => [requestLimitKey(id, "waiting-room"), requestLimitKey(id, "booking")]));

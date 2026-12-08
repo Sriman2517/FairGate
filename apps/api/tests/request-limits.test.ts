@@ -5,6 +5,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createServer, type Socket } from "node:net";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { fixtureEvent, fixtureSeat, fixtureSection, fixtureShow } from "./helpers/fixtures.js";
 
 const database = new URL(process.env.DATABASE_URL ?? "http://missing.invalid");
 const redisUrl = new URL(process.env.REDIS_URL ?? "redis://127.0.0.1:6380");
@@ -20,7 +21,7 @@ const { requestLimitKey } = await import("../src/request-limits.js");
 
 test("shared rolling request limits", async (t) => {
   const runId = randomUUID();
-  const movieId = `limits-${runId}`;
+  const eventId = `limits-${runId}`;
   const showIds = [`limit-main-${runId}`, `limit-other-${runId}`];
   const [mainShow, otherShow] = showIds;
   const users = Array.from({ length: 4 }, (_unused, i) => ({ id: randomUUID(), email: `limits-${i}-${runId}@fairgate.test`,
@@ -70,7 +71,7 @@ test("shared rolling request limits", async (t) => {
   function room(customer: number, server = 0, join = false, showId = mainShow, headers = {}) {
     return request(server, `/waiting-room/${showId}${join ? "/join" : ""}`, customer, { method: join ? "POST" : "GET", headers });
   }
-  function book(customer: number, requestId = randomUUID(), seatLabel = "A1", server = 0, showId = mainShow) {
+  function book(customer: number, requestId = randomUUID(), seatLabel = "T-A1", server = 0, showId = mainShow) {
     return request(server, "/bookings", customer, { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ showId, seatLabel, requestId }) });
   }
@@ -81,9 +82,10 @@ test("shared rolling request limits", async (t) => {
   try {
     const tomorrow = new Date(Date.now() + 86400000);
     await prisma.$transaction([
-      prisma.movie.create({ data: { id: movieId, title: "Rate limit fixture", synopsis: "Synthetic test", language: "English", durationMinutes: 100 } }),
-      prisma.show.createMany({ data: showIds.map((id) => ({ id, movieId, cinemaName: "Test cinema", screenName: "Test screen", startsAt: tomorrow, priceInPaise: 30000 })) }),
-      prisma.showSeat.createMany({ data: showIds.flatMap((showId) => [1, 2, 3, 4].map((number) => ({ showId, row: "A", number, label: `A${number}` }))) }),
+      prisma.event.create({ data: fixtureEvent(eventId, "Rate limit fixture") }),
+      prisma.show.createMany({ data: showIds.map((id) => fixtureShow(id, eventId, tomorrow, 30000)) }),
+      prisma.showSection.createMany({ data: showIds.map((id) => fixtureSection(id, 30000)) }),
+      prisma.showSeat.createMany({ data: showIds.flatMap((showId) => [1, 2, 3, 4].map((number) => fixtureSeat(showId, "A", number))) }),
       prisma.user.createMany({ data: users.map(({ id, email }) => ({ id, email, name: "Limit test", passwordHash: "synthetic-no-login" })) }),
       prisma.session.createMany({ data: [...users.map(({ id, token }) => ({ userId: id, tokenHash: createHash("sha256").update(token).digest("hex"), expiresAt: tomorrow })),
         { userId: users[0].id, tokenHash: createHash("sha256").update(alternateToken).digest("hex"), expiresAt: tomorrow }] }),
@@ -129,25 +131,25 @@ test("shared rolling request limits", async (t) => {
       assert.equal(result.status, 201);
       assert.equal(await redis.zCard(requestLimitKey(users[0].id, "booking")), 1);
       const resultKey = randomUUID();
-      const errors = await Promise.all(Array.from({ length: 25 }, (_unused, i) => book(2, i === 0 ? resultKey : randomUUID(), "A2", i % 2)));
+      const errors = await Promise.all(Array.from({ length: 25 }, (_unused, i) => book(2, i === 0 ? resultKey : randomUUID(), "T-A2", i % 2)));
       assert.equal(errors.filter((response) => response.status === 403 && response.body.error.code === "ADMISSION_REQUIRED").length, 20);
       const throttled = errors.filter((response) => response.status === 429);
       assert.equal(throttled.length, 5); throttled.forEach(limited);
       assert.equal(await prisma.booking.count({ where: { userId: users[2].id } }), 0);
       assert.equal(await redis.zCard(requestLimitKey(users[2].id, "booking")), 20);
-      limited(await book(2, randomUUID(), "A1", 1, otherShow));
+      limited(await book(2, randomUUID(), "T-A1", 1, otherShow));
     });
     await t.test("completed booking retries recover without spending budget, even while Redis is unavailable", async () => {
       await room(3, 0, true, otherShow);
       const key = randomUUID();
-      const created = await book(3, key, "A1", 0, otherShow); assert.equal(created.status, 201);
+      const created = await book(3, key, "T-A1", 0, otherShow); assert.equal(created.status, 201);
       // New intentions count even after confirmation has released the turn.
-      const attempts = await Promise.all(Array.from({ length: 19 }, () => book(3, randomUUID(), "A1", 1, otherShow)));
+      const attempts = await Promise.all(Array.from({ length: 19 }, () => book(3, randomUUID(), "T-A1", 1, otherShow)));
       assert.ok(attempts.every((result) => result.status === 403 && result.body.error.code === "ADMISSION_REQUIRED"));
-      limited(await book(3, randomUUID(), "A2", 1, otherShow));
-      const replay = await book(3, key, "A1", 1, otherShow);
+      limited(await book(3, randomUUID(), "T-A2", 1, otherShow));
+      const replay = await book(3, key, "T-A1", 1, otherShow);
       assert.equal(replay.status, 200); assert.equal(replay.body.booking.id, created.body.booking.id);
-      const changed = await book(3, key, "A2", 0, otherShow);
+      const changed = await book(3, key, "T-A2", 0, otherShow);
       assert.equal(changed.status, 409); assert.equal(changed.body.error.code, "REQUEST_ID_REUSED");
       assert.equal(await redis.zCard(requestLimitKey(users[3].id, "booking")), 20);
       assert.equal((await request(1, "/bookings", 3)).status, 200);
@@ -155,8 +157,8 @@ test("shared rolling request limits", async (t) => {
       const address = silentRedis.address(); assert.ok(address && typeof address !== "string");
       servers.push(await startServer(`redis://127.0.0.1:${address.port}`));
       const failing = servers.length - 1;
-      assert.equal((await book(3, key, "A1", failing, otherShow)).status, 200);
-      const unavailable = await book(3, randomUUID(), "A2", failing, otherShow);
+      assert.equal((await book(3, key, "T-A1", failing, otherShow)).status, 200);
+      const unavailable = await book(3, randomUUID(), "T-A2", failing, otherShow);
       assert.equal(unavailable.status, 503); assert.equal(unavailable.body.error.code, "WAITING_ROOM_UNAVAILABLE");
       assert.equal(await prisma.booking.count({ where: { userId: users[3].id } }), 1);
     });
@@ -174,8 +176,9 @@ test("shared rolling request limits", async (t) => {
     try {
       await prisma.booking.deleteMany({ where: { showId: { in: showIds } } });
       await prisma.showSeat.deleteMany({ where: { showId: { in: showIds } } });
+      await prisma.showSection.deleteMany({ where: { showId: { in: showIds } } });
       await prisma.show.deleteMany({ where: { id: { in: showIds } } });
-      await prisma.movie.deleteMany({ where: { id: movieId } });
+      await prisma.event.deleteMany({ where: { id: eventId } });
       await prisma.user.deleteMany({ where: { id: { in: users.map((user) => user.id) } } });
       await (await getRedis()).del([...showIds.flatMap(waitingRoomKeys),
         ...users.flatMap(({ id }) => [requestLimitKey(id, "waiting-room"), requestLimitKey(id, "booking")])]);

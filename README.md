@@ -1,16 +1,19 @@
 # FairGate
 
-A movie-booking demo that gives customers a fair turn at checkout and prevents conflicting seat reservations.
+A ticketing demo for high-demand events (IPL-style cricket, FIFA-style football, concerts, and comedy) that gives fans a fair turn at checkout and prevents conflicting seat reservations.
 
 [Live demo](https://fair-gate-web.vercel.app) · [API health](https://fairgate-4g7l.onrender.com/ready) · 
 
-FairGate uses fictional screenings of real films to explore a practical problem: what happens when several customers want the same limited inventory? Redis manages the waiting room, while PostgreSQL decides seat ownership. Customers can book 1–6 seats together, retry an interrupted request, and find the result in their booking history.
+FairGate uses fictional fixtures of real competitions (plus made-up artists) to explore a practical problem: what happens when thousands of fans want the same limited seats the moment a sale opens? Each sale opens at a scheduled time with a countdown, Redis manages the waiting room, and PostgreSQL decides seat ownership. Fans pick a stand on a venue map, book up to 4 tickets per event, retry an interrupted request, and find the result in their booking history.
 
 No payment is collected. A checkout turn gives time to choose seats; it does not reserve them.
 
 ## Features
 
-- Movie catalogue, showtimes, seat selection, group confirmations, and private booking history.
+- Event catalogue (cricket, football, concerts, comedy), rolling fixtures, and private booking history.
+- Stadium-style seating: stands (sections) with their own tier and price, shown on a venue map around the pitch or stage.
+- Scheduled sale-open times with a server-clock countdown; nobody can join the queue early.
+- A limit of 4 tickets per customer per event, checked inside the booking transaction under a row lock.
 - Automatic queue entry from **Book tickets**, including continuation after sign-in.
 - FIFO admission shared across API processes, with two active customers per show and a two-minute checkout window.
 - Atomic group bookings: either every selected seat is booked or none are.
@@ -79,7 +82,7 @@ npm run dev:web
 
 Open **http://127.0.0.1:3000**. The API runs on port **4000**, PostgreSQL on **5433**, and Redis on **6380**. The database seed inserts missing records without overwriting existing bookings. `npm run db:stop` stops the local services without deleting their volumes.
 
-Showtimes roll forward: the seed and the running API keep two daily screenings per film scheduled for the next seven days (2:00 PM and 7:00 PM IST). Past screenings stay in the database for ticket history but are no longer listed.
+Events roll forward: the seed and the running API keep the next seven days of fixtures scheduled (a daily IPL match and FIFA friendly, and concerts and comedy every other day). Each sale opens 2–5 days before its event, so some dates are always on sale and others show a countdown. Past events stay in the database for ticket history but are no longer listed.
 
 ## Development commands
 
@@ -115,12 +118,11 @@ apps/api/
   scripts/            Local traffic experiment and report calculations
 apps/web/
   src/app/            Pages and Server Actions
-  src/components/     Forms, seat map, waiting room, and posters
+  src/components/     Forms, venue map, sale countdown, waiting room, and event art
   src/lib/            Server-side API clients and display helpers
   tests/              Frontend state and API-origin tests
-  public/posters/     Movie artwork
 scripts/              Container and deployment checks
-docs/                 Architecture, interview preparation, deployment, and artwork credits
+docs/                 Architecture, interview preparation, and deployment
 ```
 
 ## Measured local result
@@ -143,4 +145,4 @@ Open `/operations` while signed in. Use `--role CUSTOMER` to revoke access. This
 
 FairGate demonstrates booking correctness and shared admission control. It is not a payment platform, a bot-proof ticketing service, or a benchmark of production capacity. Email verification, password recovery, cancellation, refunds, temporary seat holds, and automatic show scheduling are not implemented. Free hosting may introduce cold starts and quota limits.
 
-. Movie artwork is credited in [artwork sources](docs/movie-artwork.md).
+. Event artwork is drawn with CSS; no logos or photos are used. FairGate is not affiliated with the IPL, FIFA, or any team.

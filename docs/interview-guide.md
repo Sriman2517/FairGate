@@ -4,7 +4,7 @@ This guide describes the implementation in this repository. Use the code links t
 
 ## 1. Explain the project in a minute
 
-FairGate is a movie-booking application with a shared virtual waiting room. Customers choose a show, get a timed checkout turn, and book up to six seats together. Redis coordinates admission across API processes. PostgreSQL enforces seat ownership, so two customers cannot successfully reserve the same seat even if both saw it as available. A request key makes retries return the original booking. A durable release job bridges the database commit and Redis so that a successful booking can free its turn even after a temporary failure.
+FairGate is a ticketing application for high-demand events (cricket, football, concerts) with a shared virtual waiting room. Each sale opens at a scheduled time; customers then join the queue, get a timed checkout turn, pick a stand on a venue map, and book up to four tickets per event. Redis coordinates admission across API processes. PostgreSQL enforces seat ownership, so two customers cannot successfully reserve the same seat even if both saw it as available. A request key makes retries return the original booking. A durable release job bridges the database commit and Redis so that a successful booking can free its turn even after a temporary failure.
 
 The central distinction is **admission versus inventory**. Admission controls who can attempt a new booking. A database constraint determines who owns a seat. Neither the browser's timer nor its availability display is the authority.
 
@@ -97,8 +97,9 @@ Read [booking route](../apps/api/src/routes/bookings.ts), [input/response helper
 
 ```mermaid
 erDiagram
-    Movie ||--o{ Show : has
-    Show ||--o{ ShowSeat : contains
+    Event ||--o{ Show : has
+    Show ||--o{ ShowSection : has
+    ShowSection ||--o{ ShowSeat : contains
     User ||--o{ Session : authenticates
     User ||--o{ Booking : owns
     Show ||--o{ Booking : receives
@@ -109,8 +110,9 @@ erDiagram
 
 | Record | Responsibility |
 | --- | --- |
-| Movie / Show | Catalogue and a particular screening, including its price and UTC start time |
-| ShowSeat | Inventory identified by show and seat label |
+| Event / Show | Catalogue entry (league, tour) and one dated occurrence, with its UTC start and sale-open time |
+| ShowSection | A stand with a name, tier, map position, and price |
+| ShowSeat | Inventory identified by show and seat label (such as `PAV-C7`), belonging to one section |
 | User / Session | Account identity, password hash, role, and expiring session-token hashes |
 | Booking | Group reference, owner, show, request key, turn identity, total, and timestamp |
 | BookingSeat | Each reserved seat and the unit price captured at booking time |
@@ -124,7 +126,13 @@ The most important constraints in [schema.prisma](../apps/api/prisma/schema.pris
 - Composite foreign keys tie booked seats both to real inventory and to the same show as their parent booking.
 - `User.email` is unique: concurrent registration cannot create duplicate accounts for the same normalized email.
 
-Money is stored as integer paise. The API derives the total from the catalogue price and number of seats, ignoring any client-provided price. Seat prices and total are stored on the booking records; movie/show descriptions are read from the catalogue when displaying a ticket.
+Money is stored as integer paise. The API prices each seat from its section and sums them, ignoring any client-provided price. Seat prices and total are stored on the booking records; event/show descriptions are read from the catalogue when displaying a ticket.
+
+### Sale-open time and the four-ticket limit
+
+**Sale-open time.** Each show has `saleOpensAt`. Before it, `POST /waiting-room/:showId/join` and `POST /bookings` return `409 SALE_NOT_OPEN`. The page counts down from the API's `serverTime` plus time elapsed in the browser, so a wrong device clock cannot open the sale early; the server check is what actually enforces it. When the countdown ends, everyone joins at roughly the same moment and the existing FIFO queue orders them. (A real system might randomise everyone who arrived in the first few seconds, so the fastest connection doesn't always win. That is a possible next step.)
+
+**Four tickets per customer.** The limit counts every seat the customer already holds for the show, across all their bookings. Inside the booking transaction the API runs `SELECT … FROM "User" … FOR UPDATE`, counts the customer's seats, and only then inserts. The row lock makes two requests from the same account run one after the other, so two tabs cannot each see "2 held" and both add 2. A customer already at the limit cannot join the queue either (`409 TICKET_LIMIT_REACHED`), so they don't use up a checkout slot someone else needs.
 
 ### Why checking availability first is insufficient
 
@@ -143,7 +151,7 @@ Each show uses five Redis keys: a sorted set for FIFO sequence numbers, a sorted
 | Waiting heartbeat lease | 60 seconds |
 | Waiting-page poll interval | 5 seconds |
 | Maximum queued accounts per show | 1,000 |
-| Seats per booking | 1–6 |
+| Tickets per customer per show | 1–4, across all their bookings |
 | Time-warning threshold | 30 seconds |
 
 Repeated joins and faster polling do not improve a live account's FIFO position. Late heartbeats cannot reclaim expired positions because expiry is processed first. Leaving removes membership and can promote the next waiter in the same script. New explicit joins go to the tail.
@@ -210,8 +218,8 @@ The web API deadline is five seconds. PostgreSQL pool connections and statements
 | Method and route | Purpose |
 | --- | --- |
 | `GET /health`, `GET /ready` | Process liveness; PostgreSQL and Redis readiness |
-| `GET /movies`, `GET /movies/:id`, `GET /movies/:id/shows` | Catalogue and showtimes |
-| `GET /shows/:id` | Show details and current seat availability |
+| `GET /events`, `GET /events/:id`, `GET /events/:id/shows` | Catalogue and upcoming dates, with sale-open times |
+| `GET /shows/:id` | Show details, sections, seat availability, and server time for the countdown |
 | `POST /auth/register`, `POST /auth/login` | Create account or session |
 | `GET /auth/me`, `POST /auth/logout` | Identify or revoke the current session |
 | `POST /waiting-room/:showId/join` | Explicitly enter the queue |

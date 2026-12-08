@@ -18,32 +18,65 @@ enum UserRole {
   OPERATOR
 }
 
-model Movie {
-  id              String @id
+// FILM is kept only for rows from the old cinema version, so their tickets still load.
+enum EventCategory {
+  CRICKET
+  FOOTBALL
+  CONCERT
+  COMEDY
+  FILM
+}
+
+// What customers browse: a league, a tour, or a show series, such as the IPL.
+model Event {
+  id              String        @id
   title           String
-  synopsis        String
-  language        String
+  category        EventCategory
+  competition     String
+  description     String
   durationMinutes Int
-  posterPath      String?
-  genre           String?
-  featured        Boolean @default(false)
+  featured        Boolean       @default(false)
+  // Only listed events appear in the catalogue. Old movie rows stay unlisted.
+  listed          Boolean       @default(false)
   shows           Show[]
 }
 
+// One dated occurrence of an event, such as a single match or concert night.
 model Show {
-  id           String   @id
-  movieId      String
-  cinemaName   String
-  screenName   String
-  startsAt     DateTime @db.Timestamptz(3)
+  id           String        @id
+  eventId      String
+  title        String
+  venueName    String
+  city         String
+  startsAt     DateTime      @db.Timestamptz(3)
+  // Nobody can join the queue before this moment, so everyone starts at the same time.
+  saleOpensAt  DateTime      @db.Timestamptz(3)
+  // The cheapest section price, shown as "from ₹…". Each seat's price comes from its section.
   priceInPaise Int
-  currency     Currency @default(INR)
-  movie        Movie    @relation(fields: [movieId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  currency     Currency      @default(INR)
+  event        Event         @relation(fields: [eventId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  sections     ShowSection[]
   seats        ShowSeat[]
   bookings     Booking[]
 
-  @@index([movieId, startsAt])
+  @@index([eventId, startsAt])
   @@index([startsAt, id])
+}
+
+// A stand or block of seats that share one price, such as "Pavilion Stand · Premium".
+model ShowSection {
+  showId       String
+  code         String     @db.VarChar(4)
+  name         String
+  tier         String
+  // Where the section sits around the pitch or stage: north, south, east or west.
+  position     String
+  priceInPaise Int
+  sortOrder    Int
+  show         Show       @relation(fields: [showId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  seats        ShowSeat[]
+
+  @@id([showId, code])
 }
 
 model User {
@@ -67,16 +100,19 @@ model Session {
   @@index([userId])
 }
 
+// Seat labels include the section, for example "PAV-C7" is Pavilion, row C, seat 7.
 model ShowSeat {
-  showId  String
-  label   String   @db.VarChar(12)
-  row     String   @db.Char(1)
-  number  Int
-  show    Show     @relation(fields: [showId], references: [id], onDelete: Restrict, onUpdate: Cascade)
-  booking BookingSeat?
+  showId      String
+  label       String       @db.VarChar(12)
+  sectionCode String       @db.VarChar(4)
+  row         String       @db.Char(1)
+  number      Int
+  show        Show         @relation(fields: [showId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  section     ShowSection  @relation(fields: [showId, sectionCode], references: [showId, code], onDelete: Restrict, onUpdate: Cascade)
+  booking     BookingSeat?
 
   @@id([showId, label])
-  @@unique([showId, row, number])
+  @@unique([showId, sectionCode, row, number])
 }
 
 model Booking {
@@ -96,6 +132,7 @@ model Booking {
   @@unique([id, showId])
   @@unique([userId, requestId])
   @@index([userId, createdAt])
+  @@index([userId, showId])
 }
 
 model BookingSeat {

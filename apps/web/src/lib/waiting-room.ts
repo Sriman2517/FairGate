@@ -12,14 +12,19 @@ export async function readWaitingRoom(showId: unknown, operation: "join" | "stat
       method: operation === "status" ? "GET" : "POST",
     });
     if (response.ok) return response.json();
-    const data: { error: { code: string } } = await response.json();
+    const data: { error: { code: string }; tickets?: { held: number; limit: number } } = await response.json();
     if (data.error.code === "TOO_MANY_REQUESTS") return {
       error: "You’re checking too frequently. Please pause and keep just one waiting-room tab open.",
       retryAfterSeconds: retryAfterSeconds(response),
     };
-    if (data.error.code === "SHOW_STARTED") return { error: "This show has started. Booking is closed.", closed: true };
-    if (data.error.code === "SHOW_SOLD_OUT") return { error: "This show has no available seats. Please choose another showtime.", closed: true };
-    if (response.status === 404) return { error: "This show is no longer available.", closed: true };
+    if (data.error.code === "SHOW_STARTED") return { error: "This event has started. Booking is closed.", closed: true };
+    if (data.error.code === "SHOW_SOLD_OUT") return { error: "This event is sold out. Please choose another date.", closed: true };
+    if (data.error.code === "SALE_NOT_OPEN") return { error: "Tickets are not on sale yet. Keep this page open and the queue opens when the countdown ends." };
+    if (data.error.code === "TICKET_LIMIT_REACHED") return {
+      error: `You already hold ${data.tickets?.limit ?? 4} tickets for this event, the most one customer can buy. Your tickets are in My bookings.`,
+      closed: true, tickets: data.tickets,
+    };
+    if (response.status === 404) return { error: "This event is no longer available.", closed: true };
     if (data.error.code === "WAITING_ROOM_FULL") return { error: "The waiting room is full. Please try again shortly." };
     return { error: operation === "leave" ? "We could not confirm that you left. Check your turn and try again." : "We could not check your turn. Please try again shortly." };
   } catch (error) {

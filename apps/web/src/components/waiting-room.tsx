@@ -3,14 +3,17 @@
 import Link from "next/link";
 import { useActionState, useEffect, useState, useTransition } from "react";
 import { visitWaitingRoom } from "../app/actions/waiting-room";
-import type { Seat } from "../lib/bookings";
+import type { EventCategory } from "../lib/api";
+import type { Seat, Section } from "../lib/bookings";
 import type { WaitingRoomResult } from "../lib/waiting-room-types";
 import { turnSecondsRemaining, waitingRoomView } from "../lib/waiting-room-view";
 import { BookingForm } from "./booking-form";
+import { StadiumMap } from "./stadium-map";
 import { useRetryDelay } from "./use-retry-delay";
 
-export function WaitingRoom({ showId, movieId, seats, priceInPaise, initialRequestId, initialResult }: {
-  showId: string; movieId: string; seats: Seat[]; priceInPaise: number; initialRequestId: string; initialResult: WaitingRoomResult;
+export function WaitingRoom({ showId, eventId, category, sections, seats, ticketLimit, initialRequestId, initialResult }: {
+  showId: string; eventId: string; category: EventCategory; sections: Section[]; seats: Seat[]; ticketLimit: number;
+  initialRequestId: string; initialResult: WaitingRoomResult;
 }) {
   const [result, action, pending] = useActionState(visitWaitingRoom, initialResult);
   const retryDelay = useRetryDelay(result);
@@ -22,10 +25,13 @@ export function WaitingRoom({ showId, movieId, seats, priceInPaise, initialReque
   const view = waitingRoomView(result, remaining);
   const admitted = view === "admitted";
   const canJoin = view === "not_joined" || view === "expired";
+  // The 4-ticket limit covers all of this customer's bookings for the show.
+  const tickets = result.tickets ?? { held: 0, limit: ticketLimit };
+  const maxSeats = Math.max(0, tickets.limit - tickets.held);
   const heading = {
     admitted: "It’s your turn",
     waiting: "Please wait for your turn",
-    not_joined: "Your seats are one step away",
+    not_joined: "The sale is open",
     expired: "Your checkout turn has ended",
     closed: "Booking is closed",
     sign_in: "Sign in to continue",
@@ -61,22 +67,23 @@ export function WaitingRoom({ showId, movieId, seats, priceInPaise, initialReque
         {retryDelay > 0 && <p>Checking resumes in {retryDelay} seconds. Your place or checkout turn may expire during this pause.</p>}
         {view === "waiting" && <>
           <p className="queue-position" role="status">{room?.position === 1 ? "You’re next in line" : `Your position: ${room?.position}`}</p>
-          <p>Keep this page open. Your position updates automatically as checkout turns become available.</p>
+          <p>Keep this page open. Everyone who joined before you is served first, and your position updates automatically.</p>
           <p className="field-help">If this page cannot check in for a minute, your place expires. A turn does not guarantee a seat.</p>
         </>}
         {admitted && <>
-          <p>You have up to 2 minutes to choose your seats and confirm. We’ll let you know when time is running low.</p>
+          <p>You have up to 2 minutes to pick a stand and your seats, then confirm. We’ll let you know when time is running low.</p>
           <details className="turn-details"><summary>Time left</summary><p className="turn-countdown"><strong role="timer" aria-live="off">{Math.floor(remaining! / 60)}:{String(remaining! % 60).padStart(2, "0")}</strong></p></details>
           {remaining! <= 30 && <p className="time-warning" role="status">Please confirm soon — less than 30 seconds remain before your checkout turn expires.</p>}
         </>}
         {canJoin && <p>{view === "expired"
           ? "Your checkout turn expired. Check My bookings if you just confirmed; otherwise book tickets to get another turn."
-          : "Choose Book tickets to continue. If checkout is busy, we’ll save your place in line automatically."}</p>}
+          : "Join the queue to continue. If checkout is busy, we’ll save your place in line automatically."}</p>}
+        {tickets.held > 0 && <p className="ticket-limit-note">You already hold {tickets.held} of {tickets.limit} tickets for this event, so you can add {maxSeats} more.</p>}
         {result.signInRequired ? <Link className="button" href={`/login?returnTo=${encodeURIComponent(`/shows/${showId}`)}`}>Sign in again</Link>
           : !result.closed && <form action={action} className="queue-controls">
             <input type="hidden" name="showId" value={showId} />
             <button className={`button ${!canJoin && view !== "unavailable" ? "manual-refresh" : ""}`} name="operation" value={canJoin ? "join" : "status"} disabled={pending || retryDelay > 0}>
-              {pending ? "Updating…" : retryDelay > 0 ? "Please wait" : view === "expired" ? "Book tickets again" : canJoin ? "Book tickets" : "Check my turn"}
+              {pending ? "Updating…" : retryDelay > 0 ? "Please wait" : view === "expired" ? "Join the queue again" : canJoin ? "Join the queue" : "Check my turn"}
             </button>
             {(view === "waiting" || admitted) && <button className="button button-secondary" name="operation" value="leave" disabled={pending || retryDelay > 0}>
               {admitted ? "Leave checkout" : "Leave waiting room"}
@@ -84,22 +91,16 @@ export function WaitingRoom({ showId, movieId, seats, priceInPaise, initialReque
           </form>}
         {(view === "waiting" || admitted) && <p>If you leave, rejoining puts you at the back of the line. Leaving does not cancel a booking.</p>}
         {view === "unavailable" && <p>Seat selection is paused until we can check your turn. We’ll try again automatically while this page stays open.</p>}
-        {result.closed && <p><Link className="button" href={`/movies/${encodeURIComponent(movieId)}`}>Choose another showtime</Link></p>}
+        {result.closed && <p className="queue-controls"><Link className="button" href={`/events/${encodeURIComponent(eventId)}`}>Choose another date</Link><Link className="button button-secondary" href="/bookings">My bookings</Link></p>}
         <noscript><style>{`.manual-refresh { display: inline-flex !important; }`}</style><p>Use “Check my turn” every few seconds to keep your place. After a request-limit pause, wait the displayed time and reload this page.</p></noscript>
       </section>
       {/* Stay mounted so an uncertain booking retry retains its request ID. */}
       <div>
-        <BookingForm showId={showId} seats={seats} priceInPaise={priceInPaise} turnId={room?.turnId ?? null} initialRequestId={initialRequestId} enabled={admitted} />
+        <BookingForm showId={showId} category={category} sections={sections} seats={seats} maxSeats={Math.max(1, maxSeats)}
+          turnId={room?.turnId ?? null} initialRequestId={initialRequestId} enabled={admitted && maxSeats > 0} />
       </div>
       {!admitted && <>
-        <div className="seat-map-scroll" role="region" aria-label="Seat availability preview. Scroll horizontally if needed." tabIndex={0}>
-          <div className="seat-grid">
-            {seats.map((seat) => <span key={seat.label} className={seat.available ? "seat" : "seat seat-booked"}
-              aria-label={`Seat ${seat.label}, ${seat.available ? "available" : "booked"}`}>{seat.label}</span>)}
-          </div>
-        </div>
-        <p className="seat-scroll-hint">On a small screen, scroll across to see every seat.</p>
-        <p className="seat-legend"><span>□ Available</span><span>× Booked</span></p>
+        <StadiumMap category={category} sections={sections} seats={seats} />
         {!result.closed && <p className="booking-status">Seat selection opens when it’s your turn. A place in line does not hold a seat.</p>}
         <p className="booking-status"><Link href="/bookings">Check My bookings</Link></p>
       </>}

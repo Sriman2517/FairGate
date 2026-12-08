@@ -25,8 +25,8 @@ export async function getOperationsSnapshot() {
     const upcoming = await tx.show.findMany({
       where: { startsAt: { gt: inventoryObservedAt } },
       orderBy: [{ startsAt: "asc" }, { id: "asc" }], take: operationsShowLimit + 1,
-      select: { id: true, cinemaName: true, screenName: true, startsAt: true,
-        movie: { select: { title: true } }, _count: { select: { seats: true } } },
+      select: { id: true, title: true, venueName: true, city: true, startsAt: true, saleOpensAt: true,
+        event: { select: { title: true } }, _count: { select: { seats: true } } },
     });
     const shows = upcoming.slice(0, operationsShowLimit);
     const bookings = await tx.bookingSeat.groupBy({ by: ["showId"],
@@ -34,8 +34,8 @@ export async function getOperationsSnapshot() {
     const bookedByShow = new Map(bookings.map((booking) => [booking.showId, booking._count._all]));
     return { hasMore: upcoming.length > operationsShowLimit, shows: shows.map((show) => {
       const bookedSeats = bookedByShow.get(show.id) ?? 0;
-      return { id: show.id, movieTitle: show.movie.title, cinemaName: show.cinemaName,
-        screenName: show.screenName, startsAt: show.startsAt.toISOString(),
+      return { id: show.id, eventTitle: show.event.title, title: show.title, venueName: show.venueName,
+        city: show.city, startsAt: show.startsAt.toISOString(), saleOpensAt: show.saleOpensAt.toISOString(),
         totalSeats: show._count.seats, bookedSeats, availableSeats: show._count.seats - bookedSeats };
     }) };
   }, { isolationLevel: "RepeatableRead" });

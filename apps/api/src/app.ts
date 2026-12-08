@@ -1,6 +1,6 @@
 import { logRouteGroup, requestLogging } from "./request-logging.js";
 import express, { type ErrorRequestHandler } from "express";
-import { moviesRouter } from "./routes/movies.js";
+import { eventsRouter } from "./routes/events.js";
 import { authRouter } from "./routes/auth.js";
 import { showsRouter } from "./routes/shows.js";
 import { bookingsRouter } from "./routes/bookings.js";
@@ -32,7 +32,7 @@ app.get("/health", (_request, response) => {
 });
 app.get("/ready", createReadiness({ database: () => prisma.$queryRaw`SELECT 1`, redis: () => runRedis((connection) => connection.ping()) }, () => lifecycle.draining));
 
-app.use("/movies", logRouteGroup("/movies"), moviesRouter);
+app.use("/events", logRouteGroup("/events"), eventsRouter);
 // Availability and customer-specific data must be fetched fresh, including errors.
 app.use(["/auth", "/shows", "/bookings", "/waiting-room", "/operations"], (_request, response, next) => {
   response.set("Cache-Control", "no-store");
@@ -78,7 +78,7 @@ const handleError: ErrorRequestHandler = (error, _request, response, next) => {
     return;
   }
   if (error instanceof WaitingRoomClosed) {
-    response.status(409).json({ error: { code: "SHOW_STARTED", message: "This show has already started." } });
+    response.status(409).json({ error: { code: "SHOW_STARTED", message: "This event has already started." } });
     return;
   }
   if (error?.type === "entity.parse.failed") {

@@ -2,25 +2,41 @@ import "server-only";
 import { cookies } from "next/headers";
 import { sessionCookie } from "./auth";
 import { apiRequest } from "./api-request";
+import type { EventCategory } from "./api";
 
 export interface Seat {
   label: string;
+  sectionCode: string;
   row: string;
   number: number;
   available: boolean;
 }
 
+// A stand or block of seats with one price.
+export interface Section {
+  code: string;
+  name: string;
+  tier: string;
+  position: "north" | "south" | "east" | "west";
+  priceInPaise: number;
+  available: number;
+  total: number;
+}
+
 export interface BookingShow {
-  movieId: string;
-  movieTitle: string;
-  posterPath?: string | null;
-  cinemaName: string;
-  screenName: string;
+  eventId: string;
+  eventTitle: string;
+  category: EventCategory;
+  title: string;
+  venueName: string;
+  city: string;
   startsAt: string;
 }
 
 export interface ShowDetails extends BookingShow {
   id: string;
+  competition: string;
+  saleOpensAt: string;
   priceInPaise: number;
   currency: "INR";
 }
@@ -30,7 +46,7 @@ export interface Booking {
   showId: string;
   seatLabel: string;
   seatLabels: string[];
-  seats: { seatLabel: string; priceInPaise: number }[];
+  seats: { seatLabel: string; priceInPaise: number; sectionName: string; tier: string }[];
   priceInPaise: number;
   currency: "INR";
   createdAt: string;
@@ -55,7 +71,9 @@ export async function bookingRequest(path: string, options: RequestInit = {}): P
   return response;
 }
 
-export async function getShow(showId: string): Promise<{ show: ShowDetails; seats: Seat[] } | null> {
+export interface ShowData { serverTime: string; ticketLimit: number; show: ShowDetails; sections: Section[]; seats: Seat[] }
+
+export async function getShow(showId: string): Promise<ShowData | null> {
   const response = await apiRequest(`/shows/${encodeURIComponent(showId)}`);
   if (response.status === 404) return null;
   if (!response.ok) throw new Error("Could not load this show's seats.");
