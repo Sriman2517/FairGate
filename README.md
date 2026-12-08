@@ -79,7 +79,7 @@ npm run dev:web
 
 Open **http://127.0.0.1:3000**. The API runs on port **4000**, PostgreSQL on **5433**, and Redis on **6380**. The database seed inserts missing records without overwriting existing bookings. `npm run db:stop` stops the local services without deleting their volumes.
 
-The included screenings are dated **10 October 2026**. For later demos, add new show IDs with future dates; preserve already-booked screenings and ticket history.
+Showtimes roll forward: the seed and the running API keep two daily screenings per film scheduled for the next seven days (2:00 PM and 7:00 PM IST). Past screenings stay in the database for ticket history but are no longer listed.
 
 ## Development commands
 

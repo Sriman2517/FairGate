@@ -29,7 +29,8 @@ moviesRouter.get("/:movieId/shows", async (request, response) => {
   const movie = await prisma.movie.findUnique({
     where: { id: request.params.movieId },
     select: {
-      shows: { orderBy: [{ startsAt: "asc" }, { id: "asc" }] },
+      // Past screenings stay in the database for ticket history but are not listed.
+      shows: { where: { startsAt: { gt: new Date() } }, orderBy: [{ startsAt: "asc" }, { id: "asc" }] },
     },
   });
 

@@ -4,6 +4,7 @@ import { readApiConfig } from "./config.js";
 import { prisma } from "./db.js";
 import { closeRedis } from "./redis.js";
 import { createShutdown, lifecycle } from "./lifecycle.js";
+import { scheduleDemoShows } from "./demo-catalogue.js";
 
 const { host, port } = readApiConfig();
 
@@ -14,6 +15,13 @@ server.headersTimeout = 10_000;
 server.requestTimeout = 15_000;
 server.setTimeout(30_000, (socket) => socket.destroy());
 const stopReleases = startReleaseWorker();
+// Keep a week of demo showtimes ahead of today. A failure only delays new showtimes.
+function scheduleShows() {
+  scheduleDemoShows(prisma).then((shows) => console.info(JSON.stringify({ event: "demo_shows_scheduled", shows })),
+    () => console.error(JSON.stringify({ event: "demo_shows_schedule_failed" })));
+}
+scheduleShows();
+setInterval(scheduleShows, 6 * 60 * 60 * 1000).unref();
 const shutdown = createShutdown(server, [async () => { await stopReleases(); await Promise.all([prisma.$disconnect(), closeRedis()]); }], () => { lifecycle.draining = true; });
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, () => {

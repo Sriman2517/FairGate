@@ -18,6 +18,10 @@ export async function visitWaitingRoom(previous: WaitingRoomResult, formData: Fo
   if (operation === "leave" && result.waitingRoom?.status === "not_joined") {
     return { ...result, notice: "You are out of this waiting room. Your confirmed bookings are unchanged." };
   }
+  if (operation === "status" && previous.waitingRoom?.status === "admitted" && result.waitingRoom?.status === "not_joined") {
+    // The server already removed the ended turn; say why instead of silently resetting the page.
+    return { ...result, notice: "Your checkout turn has ended. Check My bookings if you just confirmed; otherwise book tickets to get another turn." };
+  }
   return result;
 }
 

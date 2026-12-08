@@ -81,10 +81,8 @@ try {
       email: `container-${i}-${suffix}@fairgate.test`, password: `Container test password ${suffix}` });
     assert.equal(result.status, 201); users.push(result.data.session.token);
   }
-  // Advance ONLY this disposable database's show if the fixed seed date has passed.
-  await command(["exec", names.api, "node", "--input-type=module", "-e",
-    'import {prisma} from "./dist/db.js"; try { await prisma.show.update({where:{id:"rrr-evening"},data:{startsAt:new Date(Date.now()+86400000)}}); } finally {await prisma.$disconnect();}']);
-  const showId = "rrr-evening";
+  // The seed schedules rolling showtimes; book the first upcoming one.
+  const showId = (await request("/movies/rrr/shows")).data.shows[0].id;
   const turns = [];
   for (const token of users) turns.push((await request(`/waiting-room/${showId}/join`, token, {})).data.waitingRoom);
   assert.deepEqual(turns.map((turn) => turn.status), ["admitted", "admitted", "waiting"]);

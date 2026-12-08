@@ -284,3 +284,19 @@ html { scroll-behavior: smooth; scroll-padding-top: 2rem; }
   .booking-list-poster { width: 55px; }
 }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+
+/* Loading placeholders */
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.page-skeleton { display: grid; gap: 1.5rem; margin-top: 2rem; }
+.skeleton-block {
+  border-radius: .85rem;
+  background: linear-gradient(90deg, #ece8e6 25%, #f7f4f2 45%, #ece8e6 65%) 0 0 / 300% 100%;
+  animation: skeleton-shine 1.4s ease-in-out infinite;
+}
+.skeleton-hero { height: 18rem; }
+.skeleton-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.25rem; }
+.skeleton-card { aspect-ratio: 2 / 3; }
+.skeleton-note { color: var(--muted); }
+@keyframes skeleton-shine { from { background-position: 100% 0; } to { background-position: 0 0; } }
+@media (max-width: 640px) { .skeleton-grid { grid-template-columns: 1fr 1fr; } .skeleton-hero { height: 12rem; } }
+@media (prefers-reduced-motion: reduce) { .skeleton-block { animation: none; } }
