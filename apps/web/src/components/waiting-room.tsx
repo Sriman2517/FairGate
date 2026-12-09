@@ -1,13 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useActionState, useEffect, useState, useTransition } from "react";
+import { useActionState, useEffect, useRef, useState, useTransition } from "react";
 import { visitWaitingRoom } from "../app/actions/waiting-room";
 import type { EventCategory } from "../lib/api";
 import type { Seat, Section } from "../lib/bookings";
 import type { WaitingRoomResult } from "../lib/waiting-room-types";
-import { turnSecondsRemaining, waitingRoomView } from "../lib/waiting-room-view";
+import { shouldAutoJoin, turnSecondsRemaining, waitSecondsRemaining, waitingRoomView } from "../lib/waiting-room-view";
 import { BookingForm } from "./booking-form";
+import { QueueRing } from "./queue-ring";
 import { StadiumMap } from "./stadium-map";
 import { useRetryDelay } from "./use-retry-delay";
 
@@ -24,14 +25,23 @@ export function WaitingRoom({ showId, eventId, category, sections, seats, ticket
   const remaining = countdown.snapshot === room ? countdown.seconds : turnSecondsRemaining(room);
   const view = waitingRoomView(result, remaining);
   const admitted = view === "admitted";
-  const canJoin = view === "not_joined" || view === "expired";
+  // Remember whether this visit has been in line, and whether the customer chose to leave,
+  // so we only join on their behalf when they arrive, never after they leave or a turn ends.
+  const [alreadyQueued, setAlreadyQueued] = useState(false);
+  const [leftByChoice, setLeftByChoice] = useState(false);
+  const autoJoin = shouldAutoJoin(view, alreadyQueued, leftByChoice);
+  const canJoin = (view === "not_joined" || view === "expired") && !autoJoin;
+  const [estimate, setEstimate] = useState({ snapshot: room, seconds: waitSecondsRemaining(room), total: waitSecondsRemaining(room) ?? 0 });
+  const waitSeconds = estimate.snapshot === room ? estimate.seconds : waitSecondsRemaining(room);
+  const bookingRef = useRef<HTMLDivElement>(null);
+  const wasAdmitted = useRef(admitted);
   // The 4-ticket limit covers all of this customer's bookings for the show.
   const tickets = result.tickets ?? { held: 0, limit: ticketLimit };
   const maxSeats = Math.max(0, tickets.limit - tickets.held);
   const heading = {
     admitted: "It’s your turn",
-    waiting: "Please wait for your turn",
-    not_joined: "The sale is open",
+    waiting: "You’re in the queue",
+    not_joined: autoJoin ? "Joining the queue…" : "The sale is open",
     expired: "Your checkout turn has ended",
     closed: "Booking is closed",
     sign_in: "Sign in to continue",
@@ -47,6 +57,47 @@ export function WaitingRoom({ showId, eventId, category, sections, seats, ticket
     const timer = setInterval(update, 1000);
     return () => clearInterval(timer);
   }, [room]);
+
+  useEffect(() => {
+    if (room?.status === "waiting" || room?.status === "admitted") setAlreadyQueued(true);
+  }, [room]);
+
+  useEffect(() => {
+    // Clicking Book tickets is the request to join: no second "Join the queue" click.
+    if (!autoJoin || pending || retryDelay > 0) return;
+    const data = new FormData(); data.set("showId", showId); data.set("operation", "join");
+    startTransition(() => action(data));
+  }, [action, autoJoin, pending, retryDelay, showId]);
+
+  useEffect(() => {
+    if (room?.status !== "waiting") return;
+    // Tick the server's estimate down between polls. Each poll brings a fresh estimate.
+    const received = performance.now();
+    const update = () => setEstimate((previous) => {
+      const seconds = waitSecondsRemaining(room, performance.now() - received);
+      // The ring's "full" size is the longest estimate seen this visit, so it only ever empties.
+      return { snapshot: room, seconds, total: Math.max(previous.total, waitSecondsRemaining(room) ?? 0) };
+    });
+    update();
+    const timer = setInterval(update, 1000);
+    return () => clearInterval(timer);
+  }, [room]);
+
+  useEffect(() => {
+    // The moment a turn starts, take the customer straight to seat selection.
+    if (admitted && !wasAdmitted.current) {
+      bookingRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+    wasAdmitted.current = admitted;
+  }, [admitted]);
+
+  useEffect(() => {
+    // Show the turn in the tab title too, for customers waiting in another tab.
+    if (!admitted && view !== "waiting") return;
+    const original = document.title;
+    document.title = admitted ? "It’s your turn · FairGate" : `#${room?.position ?? ""} in line · FairGate`;
+    return () => { document.title = original; };
+  }, [admitted, view, room?.position]);
 
   useEffect(() => {
     if (pending || result.closed || result.signInRequired || room?.status === "not_joined") return;
@@ -65,9 +116,18 @@ export function WaitingRoom({ showId, eventId, category, sections, seats, ticket
         {result.notice && <p role="status">{result.notice}</p>}
         {result.error && <p className="form-error" role="alert">{result.error}</p>}
         {retryDelay > 0 && <p>Checking resumes in {retryDelay} seconds. Your place or checkout turn may expire during this pause.</p>}
+        {autoJoin && <p role="status">Saving your place in line. This only takes a moment.</p>}
         {view === "waiting" && <>
-          <p className="queue-position" role="status">{room?.position === 1 ? "You’re next in line" : `Your position: ${room?.position}`}</p>
-          <p>Keep this page open. Everyone who joined before you is served first, and your position updates automatically.</p>
+          <div className="queue-status">
+            <QueueRing seconds={waitSeconds} totalSeconds={estimate.total} />
+            <dl className="queue-facts">
+              <div><dt>Your place</dt><dd className="queue-position" role="status">{room?.position === 1 ? "Next in line" : `#${room?.position}`}</dd></div>
+              <div><dt>People waiting</dt><dd>{room?.waitingCount ?? "—"}</dd></div>
+              <div><dt>Ahead of you</dt><dd>{Math.max(0, (room?.position ?? 1) - 1)}</dd></div>
+            </dl>
+          </div>
+          <p>Keep this page open. Everyone who joined before you is served first, and seat selection opens here automatically when it’s your turn.</p>
+          <p className="field-help">The wait time is an estimate from how long recent checkouts took, so it can move up or down.</p>
           <p className="field-help">If this page cannot check in for a minute, your place expires. A turn does not guarantee a seat.</p>
         </>}
         {admitted && <>
@@ -75,12 +135,12 @@ export function WaitingRoom({ showId, eventId, category, sections, seats, ticket
           <details className="turn-details"><summary>Time left</summary><p className="turn-countdown"><strong role="timer" aria-live="off">{Math.floor(remaining! / 60)}:{String(remaining! % 60).padStart(2, "0")}</strong></p></details>
           {remaining! <= 30 && <p className="time-warning" role="status">Please confirm soon — less than 30 seconds remain before your checkout turn expires.</p>}
         </>}
-        {canJoin && <p>{view === "expired"
+        {canJoin && !autoJoin && <p>{view === "expired"
           ? "Your checkout turn expired. Check My bookings if you just confirmed; otherwise book tickets to get another turn."
           : "Join the queue to continue. If checkout is busy, we’ll save your place in line automatically."}</p>}
         {tickets.held > 0 && <p className="ticket-limit-note">You already hold {tickets.held} of {tickets.limit} tickets for this event, so you can add {maxSeats} more.</p>}
         {result.signInRequired ? <Link className="button" href={`/login?returnTo=${encodeURIComponent(`/shows/${showId}`)}`}>Sign in again</Link>
-          : !result.closed && <form action={action} className="queue-controls">
+          : !result.closed && !autoJoin && <form action={(data) => { if (data.get("operation") === "leave") setLeftByChoice(true); return action(data); }} className="queue-controls">
             <input type="hidden" name="showId" value={showId} />
             <button className={`button ${!canJoin && view !== "unavailable" ? "manual-refresh" : ""}`} name="operation" value={canJoin ? "join" : "status"} disabled={pending || retryDelay > 0}>
               {pending ? "Updating…" : retryDelay > 0 ? "Please wait" : view === "expired" ? "Join the queue again" : canJoin ? "Join the queue" : "Check my turn"}
@@ -95,7 +155,7 @@ export function WaitingRoom({ showId, eventId, category, sections, seats, ticket
         <noscript><style>{`.manual-refresh { display: inline-flex !important; }`}</style><p>Use “Check my turn” every few seconds to keep your place. After a request-limit pause, wait the displayed time and reload this page.</p></noscript>
       </section>
       {/* Stay mounted so an uncertain booking retry retains its request ID. */}
-      <div>
+      <div ref={bookingRef} className="booking-anchor">
         <BookingForm showId={showId} category={category} sections={sections} seats={seats} maxSeats={Math.max(1, maxSeats)}
           turnId={room?.turnId ?? null} initialRequestId={initialRequestId} enabled={admitted && maxSeats > 0} />
       </div>

@@ -450,3 +450,21 @@ main:has(> .fair-band:last-child) + .site-footer { margin-top: 0; border-top: 1p
   .footer-links { gap: 2rem; }
 }
 @media (prefers-reduced-motion: reduce) { .live-dot { animation: none; } .event-art img, .quick-link img { transition: none; } }
+
+/* Waiting screen: a ring that starts full and empties as the estimated wait runs down. */
+.queue-status { display: flex; align-items: center; flex-wrap: wrap; gap: 1.5rem; }
+.queue-ring { position: relative; width: 9rem; height: 9rem; flex: none; }
+.queue-ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+.queue-ring circle { fill: none; stroke-width: 10; }
+.queue-ring-track { stroke: #dfe3f0; }
+.queue-ring-fill { stroke: var(--accent); stroke-linecap: round; transition: stroke-dashoffset 1s linear; }
+.queue-ring-label { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+.queue-ring-label strong { font-size: 1.6rem; font-variant-numeric: tabular-nums; color: var(--accent); }
+.waiting-room .queue-ring-label span { font-size: .72rem; color: var(--muted); }
+.queue-facts { display: grid; gap: .5rem; margin: 0; }
+.queue-facts div { display: flex; align-items: baseline; gap: .6rem; }
+.queue-facts dt { min-width: 7.5rem; font-size: .8rem; color: var(--muted); }
+.queue-facts dd { margin: 0; font-size: 1.1rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.queue-facts dd.queue-position { font-size: 1.5rem; }
+@media (prefers-reduced-motion: reduce) { .queue-ring-fill { transition: none; } }
+.booking-anchor { scroll-margin-top: 7rem; }

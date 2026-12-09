@@ -16,7 +16,19 @@ if (!["postgres:", "postgresql:"].includes(database.protocol) || database.hostna
 }
 const { prisma } = await import("../src/db.js");
 const { getRedis, closeRedis } = await import("../src/redis.js");
-const { waitingRoomKeys } = await import("../src/waiting-room.js");
+const { estimateWaitMs, waitingRoomKeys, waitingRoomRules } = await import("../src/waiting-room.js");
+
+test("wait estimate: position × average turn ÷ checkout slots, capped at everyone using their full turn", () => {
+  const rules = { capacity: 2, checkoutMs: 120_000 };
+  // No measured turns yet: assume the full two minutes.
+  assert.equal(estimateWaitMs(1, null, rules), 60_000);
+  assert.equal(estimateWaitMs(4, null, rules), 240_000);
+  // Customers have been finishing in 40 seconds on average.
+  assert.equal(estimateWaitMs(1, 40_000, rules), 20_000);
+  assert.equal(estimateWaitMs(10, 40_000, rules), 200_000);
+  // A wildly slow average can never exceed the worst case.
+  assert.equal(estimateWaitMs(3, 900_000, rules), 240_000);
+});
 const { requestLimitKey } = await import("../src/request-limits.js");
 
 test("shared FIFO waiting room and enforced checkout admission", async (t) => {
@@ -119,13 +131,18 @@ test("shared FIFO waiting room and enforced checkout admission", async (t) => {
       const copies = await Promise.all([room(0, orderShow, true, 0), room(0, orderShow, true, 1), room(0)]);
       for (const copy of copies) assert.equal(copy.body.waitingRoom.expiresAt, original.expiresAt);
       assert.equal(await redis.zCard(waitingRoomKeys(orderShow)[1]), 1);
-      assert.deepEqual(Object.keys(original).sort(), ["expiresAt", "pollAfterMs", "position", "serverTime", "status", "turnId"]);
+      assert.deepEqual(Object.keys(original).sort(), ["estimatedWaitMs", "expiresAt", "pollAfterMs", "position", "serverTime", "status", "turnId", "waitingCount"]);
       assert.equal((await room(1, orderShow, true)).body.waitingRoom.status, "admitted");
     });
     await t.test("sequential waiters keep FIFO position across processes and duplicate joins", async () => {
       assert.equal((await room(2, orderShow, true)).body.waitingRoom.position, 1);
       assert.equal((await room(3, orderShow, true)).body.waitingRoom.position, 2);
       assert.equal((await room(3, orderShow, true, 0)).body.waitingRoom.position, 2);
+      // Waiters see the size of the line and a wait estimate; checkout customers do not get an estimate.
+      const second = (await room(3)).body.waitingRoom;
+      assert.equal(second.waitingCount, 2);
+      assert.ok(second.estimatedWaitMs > 0 && second.estimatedWaitMs <= waitingRoomRules.checkoutMs);
+      assert.equal((await room(0)).body.waitingRoom.estimatedWaitMs, null);
       error(await book(3, orderShow), 403, "ADMISSION_REQUIRED");
       await redis.zAdd(waitingRoomKeys(orderShow)[1], { score: 0, value: users[0].id });
       // A newcomer triggers promotion, but the oldest waiter gets the freed turn.

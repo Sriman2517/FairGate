@@ -45,9 +45,10 @@ export default async function ShowPage({ params, searchParams }: {
         {!started && !saleOpen && <div className="presale">
           <h3>Tickets go on sale soon</h3>
           <SaleCountdown opensAt={show.saleOpensAt} serverTime={serverTime} size="large" refreshWhenOpen>
-            <p role="status">The sale is open. Loading the queue…</p>
+            <p role="status">The sale is open. Joining the queue…</p>
           </SaleCountdown>
-          <p>When the countdown ends, everyone can join the queue at the same moment. Turns are handed out in the order people join, so keep this page open.</p>
+          <p>{user ? "Keep this page open. When the countdown ends you’ll join the queue automatically, and seat selection opens as soon as it’s your turn."
+            : "When the countdown ends, everyone can join the queue at the same moment. Turns are handed out in the order people join."}</p>
           {!user && <p><Link href={`/login?returnTo=${encodeURIComponent(`/shows/${show.id}`)}`}>Sign in now</Link> so you’re ready when the sale opens.</p>}
         </div>}
         <StadiumMap category={show.category} sections={sections} seats={seats} />
