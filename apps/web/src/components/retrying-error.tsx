@@ -32,7 +32,7 @@ export function RetryingError({ retry, title, message }: { retry: () => void; ti
 
   if (retrying) {
     return <PageSkeleton label="Still loading…"
-      note={count > 0 ? "Waking up the cinema. After a quiet spell this can take up to a minute." : undefined} />;
+      note={count > 0 ? "Waking up the ticket office. After a quiet spell this can take up to a minute." : undefined} />;
   }
   return (
     <section className="notice page-notice" role="alert">
