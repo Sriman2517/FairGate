@@ -14,6 +14,10 @@ TypeScript, Next.js, Node.js, Express, PostgreSQL, Prisma, Redis, Docker
 
 The first bullet's 236 ms is rounded from 236.1569 ms. Concurrency 20 is the maximum number of in-flight join requests, not 100 concurrent users or purchases. “Across two API processes” means two local processes sharing PostgreSQL and Redis, not two production regions or machines.
 
+Optional fourth bullet, from the [k6 load test](benchmarks/2026-12-09-k6/README.md):
+
+- Load-tested the waiting room with k6 and instrumented the API with Prometheus and Grafana. On a local 1-CPU API container, **1,000 customers arriving within 60 s** were queued with **0 errors at 140 ms p95 join latency**. Found the bottlenecks in order: the sign-in rate limit, then Argon2 password-hashing CPU.
+
 ## Evidence behind each statement
 
 | Claim | Evidence |

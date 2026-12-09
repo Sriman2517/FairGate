@@ -30,6 +30,92 @@ services:
       timeout: 3s
       retries: 15
 
+  # ---- Local load testing and metrics (not started by `npm run db:start`) ----
+  # docker compose --profile loadtest up -d --build --wait
+  # Never point any of this at the hosted Render, Neon, or Upstash services.
+
+  migrate:
+    profiles: ["loadtest"]
+    build: { context: ., dockerfile: apps/api/Dockerfile, target: tools }
+    environment:
+      DATABASE_URL: postgresql://fairgate:fairgate_dev@postgres:5432/fairgate
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  api:
+    profiles: ["loadtest"]
+    build: { context: ., dockerfile: apps/api/Dockerfile, target: runtime }
+    environment:
+      # The image defaults to production; this local stack uses the demo database password.
+      NODE_ENV: development
+      HOST: 0.0.0.0
+      PORT: "4000"
+      DATABASE_URL: postgresql://fairgate:fairgate_dev@postgres:5432/fairgate
+      REDIS_URL: redis://redis:6379
+      # Prometheus sends this as a bearer token, the same way production would.
+      METRICS_TOKEN: local-metrics-token-not-a-secret
+      # Production allows 120 sign-ins/sign-ups per minute in total. Raise it only here,
+      # to load the queue behind it: AUTH_SERVICE_LIMIT_PER_MINUTE=100000 docker compose ...
+      AUTH_SERVICE_LIMIT_PER_MINUTE: ${AUTH_SERVICE_LIMIT_PER_MINUTE:-120}
+    # One API process with a fixed budget, so runs on different laptops are comparable.
+    cpus: ${API_CPUS:-1}
+    mem_limit: 512m
+    ports:
+      - "127.0.0.1:4100:4000"
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/ready').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  prometheus:
+    profiles: ["loadtest", "metrics"]
+    image: prom/prometheus:v3.5.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=2d
+      # Lets k6 push its client-side numbers here too.
+      - --web.enable-remote-write-receiver
+    volumes:
+      - ./loadtest/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "127.0.0.1:9090:9090"
+
+  grafana:
+    profiles: ["loadtest", "metrics"]
+    image: grafana/grafana:12.1.1
+    environment:
+      # Local only: no login screen. Do not copy these settings to a shared server.
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/fairgate-load.json
+    volumes:
+      - ./loadtest/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./loadtest/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "127.0.0.1:3001:3000"
+    depends_on: [prometheus]
+
+  k6:
+    profiles: ["k6"]
+    image: grafana/k6:1.2.3
+    # Root inside this throwaway container so it can write summaries to the bind mount on Linux.
+    user: "0:0"
+    environment:
+      BASE_URL: http://api:4000
+      K6_PROMETHEUS_RW_SERVER_URL: http://prometheus:9090/api/v1/write
+      K6_PROMETHEUS_RW_TREND_STATS: p(95),p(99)
+    command: ["run", "-o", "experimental-prometheus-rw", "/scripts/spike.js"]
+    volumes:
+      - ./loadtest/k6:/scripts:ro
+      - ./loadtest/results:/results
+
 volumes:
   postgres_data:
   redis_data:

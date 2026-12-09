@@ -131,6 +131,10 @@ A 100-customer local burst across two API processes, with at most 20 concurrent 
 
 The [benchmark report and reproduction steps](docs/benchmarks/2026-09-21/README.md) include the original JSON, source revision, and environment. This is a bounded local experiment, not sustained production capacity. 
 
+### Load test and metrics
+
+A k6 spike test against a local stack, with one API container capped at 1 CPU, queued **1,000 customers arriving within 60 s with 0 errors at 140 ms p95 join latency** (about 200 req/s at peak). At 1,500 customers the API hit its CPU limit, mostly from password hashing. The API exposes Prometheus metrics at `/metrics`, and `docker compose --profile loadtest` starts Prometheus and Grafana with a dashboard. See the [results](docs/benchmarks/2026-12-09-k6/README.md) and the [how-to and concepts guide](docs/load-testing-and-metrics.md).
+
 ## Operator dashboard
 
 Register a local account, then grant it the operator role:

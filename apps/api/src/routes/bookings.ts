@@ -6,6 +6,7 @@ import { bookingFields, isUuid, publicBooking, readBookingInput, ticketLimitPerC
 import { getWaitingRoom } from "../waiting-room.js";
 import { enforceRequestLimit } from "../request-limits.js";
 import { releaseBookingTurn } from "../booking-release.js";
+import { checkoutDuration } from "../metrics.js";
 
 export const bookingsRouter = Router();
 function fail(response: Response, status: number, code: string, message: string) {
@@ -28,7 +29,17 @@ async function replayIfPresent(userId: string, input: Input, response: Response)
   }
   return true;
 }
+function checkoutOutcome(status: number) {
+  if (status === 201) return "booked";
+  if (status === 200) return "replayed";
+  if (status === 403) return "not_admitted";
+  if (status === 409) return "conflict";
+  if (status === 429) return "rate_limited";
+  return status >= 500 ? "error" : "rejected";
+}
 bookingsRouter.post("/", async (request, response) => {
+  const stopTimer = checkoutDuration.startTimer();
+  response.once("finish", () => stopTimer({ outcome: checkoutOutcome(response.statusCode) }));
   const user = await currentUser(request);
   if (!user) { fail(response, 401, "UNAUTHENTICATED", "Sign in to book tickets."); return; }
   const input = readBookingInput(request.body);

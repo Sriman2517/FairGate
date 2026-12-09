@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { runRedis } from "./redis.js";
+import { noteWaitingRoomShow, waitingRoomCalls } from "./metrics.js";
 
 // All API processes must run the same rules. These are deliberately small demo limits.
 export const waitingRoomRules = {
@@ -155,6 +156,8 @@ async function updateWaitingRoom(userId: string, showId: string, startsAt: Date,
       String(waitingRoomRules.maxWaiting), String(startsAt.getTime()), canPromote ? "1" : "0", randomUUID(), expectedTurn],
   })) as [WaitingRoomState["status"] | "full" | "closed", number, number, number, string?, number?, number?];
   const [status, position, expiresAt, now, turnId, waitingCount = 0, averageTurn = -1] = result;
+  noteWaitingRoomShow(showId);
+  waitingRoomCalls.inc({ operation, result: status });
   if (status === "full") throw new WaitingRoomFull();
   if (status === "closed") throw new WaitingRoomClosed();
   return {
