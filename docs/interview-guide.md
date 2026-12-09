@@ -60,7 +60,11 @@ The API verifies the session, request allowance, show time, and whether inventor
 2. For a new explicit join, allocate a monotonically increasing sequence number and append the account to the waiting set.
 3. Refresh a live waiter's lease without changing its order.
 4. Fill available checkout positions from the front of the waiting set.
-5. Return the account's state, queue position, deadline, server time, and turn identity.
+5. Return the account's state, queue position, deadline, server time, turn identity, how many people are waiting, and a wait estimate.
+
+Clicking **Book tickets** sends the join request, so there is no separate "Join the queue" step. If a customer arrives on the show page some other way (a link from the home page, or the sale countdown ending while they watch), the page sends the join for them once. It never rejoins on its own after the customer chose to leave or after their turn ended. When the page sees `admitted`, it scrolls to seat selection.
+
+**Estimating the wait.** The line is served by `capacity` checkout slots (2 here). If one turn takes `T` on average, the line moves forward by about `capacity / T` people per unit of time, so the customer at position `p` waits about `p × T / capacity`. This is Little's law applied to a queue with fixed servers. `T` is learned, not guessed: when a turn ends (booking, leaving, or running out of time), the Lua script folds its length into an exponentially weighted moving average, `avg = 0.8 × avg + 0.2 × length`, so recent turns matter most. Until any turn has finished, `T` is the full 2 minutes. The estimate is capped at `ceil(p / capacity) × 2 minutes`, the time if everyone ahead used their whole turn. Waiters who give up and drop out make the real wait shorter than the estimate, which is the safe direction to be wrong in. The page shows it as a ring that empties as the time counts down, and each poll (every 5 seconds) replaces the countdown with a fresh estimate.
 
 Read [waiting-room routes](../apps/api/src/routes/waiting-room.ts) and [Lua implementation](../apps/api/src/waiting-room.ts).
 
@@ -142,7 +146,7 @@ This is a constraint-backed transactional design, not a Redis seat lock or a `SE
 
 ## 5. FIFO, deadlines, and fairness
 
-Each show uses five Redis keys: a sorted set for FIFO sequence numbers, a sorted set for active deadlines, a sorted set for waiting leases, a sequence counter, and a hash of turn identities. Keys include a hash of the show ID with a shared Redis hash tag.
+Each show uses six Redis keys: a sorted set for FIFO sequence numbers, a sorted set for active deadlines, a sorted set for waiting leases, a sequence counter, a hash of turn identities, and a hash of turn-length stats (the running average and when each live turn started). Keys include a hash of the show ID with a shared Redis hash tag.
 
 | Rule | Current value |
 | --- | --- |

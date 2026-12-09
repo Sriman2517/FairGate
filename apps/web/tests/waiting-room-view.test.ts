@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { turnSecondsRemaining, waitingRoomView } from "../src/lib/waiting-room-view";
+import { formatClock, ringFraction, shouldAutoJoin, turnSecondsRemaining, waitSecondsRemaining, waitingRoomView } from "../src/lib/waiting-room-view";
 import type { WaitingRoomState } from "../src/lib/waiting-room-types";
 
 const turn: WaitingRoomState = {
@@ -46,4 +46,30 @@ test("joining and waiting never enable seat selection", () => {
     assert.equal(waitingRoomView({ waitingRoom: room }, null), status);
   }
   assert.equal(waitingRoomView({}, null), "unavailable");
+});
+
+test("the wait estimate counts down between polls and never goes negative", () => {
+  const waiting: WaitingRoomState = { ...turn, status: "waiting", position: 3, expiresAt: null, estimatedWaitMs: 90_000, waitingCount: 5 };
+  assert.equal(waitSecondsRemaining(waiting), 90);
+  assert.equal(waitSecondsRemaining(waiting, 30_000), 60);
+  assert.equal(waitSecondsRemaining(waiting, 200_000), 0);
+  assert.equal(waitSecondsRemaining(turn), null);
+  assert.equal(waitSecondsRemaining({ ...waiting, estimatedWaitMs: null }), null);
+});
+
+test("the ring starts full, empties with the clock, and shows m:ss", () => {
+  assert.equal(ringFraction(120, 120), 1);
+  assert.equal(ringFraction(30, 120), 0.25);
+  assert.equal(ringFraction(0, 120), 0);
+  assert.equal(ringFraction(10, 0), 0);
+  assert.equal(formatClock(125), "2:05");
+  assert.equal(formatClock(-3), "0:00");
+});
+
+test("Book tickets joins automatically, but never after leaving or after a turn ends", () => {
+  assert.equal(shouldAutoJoin("not_joined", false, false), true);
+  assert.equal(shouldAutoJoin("not_joined", true, false), false);
+  assert.equal(shouldAutoJoin("not_joined", false, true), false);
+  assert.equal(shouldAutoJoin("waiting", false, false), false);
+  assert.equal(shouldAutoJoin("expired", false, false), false);
 });

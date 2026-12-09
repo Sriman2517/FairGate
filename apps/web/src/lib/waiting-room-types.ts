@@ -5,6 +5,10 @@ export interface WaitingRoomState {
   serverTime: string;
   pollAfterMs: number;
   turnId?: string | null;
+  // Everyone still in line for this show, not counting people already in checkout.
+  waitingCount?: number;
+  // The server's rough guess at the wait for this customer's turn, while they are waiting.
+  estimatedWaitMs?: number | null;
 }
 
 export interface WaitingRoomResult {

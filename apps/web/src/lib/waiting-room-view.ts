@@ -16,3 +16,27 @@ export function waitingRoomView(result: WaitingRoomResult, remaining: number | n
   if (result.waitingRoom.status === "admitted") return remaining !== null && remaining > 0 ? "admitted" : "expired";
   return result.waitingRoom.status;
 }
+
+// Count the server's wait estimate down between polls, using elapsed page time only.
+export function waitSecondsRemaining(room: WaitingRoomState | undefined, elapsedMs = 0): number | null {
+  if (room?.status !== "waiting" || typeof room.estimatedWaitMs !== "number" || !Number.isFinite(room.estimatedWaitMs)) return null;
+  return Math.max(0, Math.ceil((room.estimatedWaitMs - Math.max(0, elapsedMs)) / 1000));
+}
+
+// m:ss for the middle of the countdown ring.
+export function formatClock(seconds: number): string {
+  const safe = Math.max(0, Math.floor(seconds));
+  return `${Math.floor(safe / 60)}:${String(safe % 60).padStart(2, "0")}`;
+}
+
+// How full the ring is: 1 when the wait starts, 0 when the estimate runs out.
+// The total only grows, so a better estimate never makes the ring jump back to full.
+export function ringFraction(remainingSeconds: number, totalSeconds: number): number {
+  if (!(totalSeconds > 0)) return 0;
+  return Math.min(1, Math.max(0, remainingSeconds / totalSeconds));
+}
+
+// Join automatically only for a fresh visit: never after leaving, or after a turn ends.
+export function shouldAutoJoin(view: string, alreadyQueued: boolean, leftByChoice: boolean) {
+  return view === "not_joined" && !alreadyQueued && !leftByChoice;
+}

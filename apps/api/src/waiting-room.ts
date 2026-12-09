@@ -17,6 +17,10 @@ export interface WaitingRoomState {
   serverTime: string;
   pollAfterMs: number;
   turnId: string | null;
+  // Everyone still in line for this show (not counting the people already in checkout).
+  waitingCount: number;
+  // Rough guess at how long until this customer's turn; null unless they are waiting.
+  estimatedWaitMs: number | null;
 }
 
 export class WaitingRoomFull extends Error {}
@@ -25,13 +29,14 @@ export class WaitingRoomClosed extends Error {}
 export function waitingRoomKeys(showId: string) {
   const showHash = createHash("sha256").update(showId).digest("hex");
   const prefix = `fairgate:waiting-room:{${showHash}}`;
-  return ["waiting", "active", "leases", "sequence", "turns"].map((suffix) => `${prefix}:${suffix}`);
+  return ["waiting", "active", "leases", "sequence", "turns", "stats"].map((suffix) => `${prefix}:${suffix}`);
 }
 
 // Redis executes this entire script without interleaving another caller's commands.
-// KEYS: FIFO order, checkout deadlines, waiting heartbeat deadlines, sequence counter.
+// KEYS: FIFO order, checkout deadlines, waiting heartbeat deadlines, sequence counter,
+// turn ids, and turn-length stats (an average, plus when each live turn started).
 const advanceRoom = `
-local waiting, active, leases, sequence, turns = KEYS[1], KEYS[2], KEYS[3], KEYS[4], KEYS[5]
+local waiting, active, leases, sequence, turns, stats = KEYS[1], KEYS[2], KEYS[3], KEYS[4], KEYS[5], KEYS[6]
 local user, mode = ARGV[1], ARGV[2]
 local capacity, checkoutMs, heartbeatMs, maxWaiting, startsAt =
   tonumber(ARGV[3]), tonumber(ARGV[4]), tonumber(ARGV[5]), tonumber(ARGV[6]), tonumber(ARGV[7])
@@ -39,8 +44,22 @@ local clock = redis.call('TIME')
 local now = tonumber(clock[1]) * 1000 + math.floor(tonumber(clock[2]) / 1000)
 if now >= startsAt and mode ~= 'leave' and mode ~= 'complete' then return {'closed', 0, 0, now} end
 
+-- Learn how long a checkout turn really takes: an exponentially weighted moving
+-- average, so recent turns count most and one slow customer cannot skew it for long.
+local function recordTurn(member, endedAt)
+  local field = 'at:' .. member
+  local startedAt = tonumber(redis.call('HGET', stats, field))
+  if not startedAt then return end
+  redis.call('HDEL', stats, field)
+  local length = math.max(0, endedAt - startedAt)
+  local average = tonumber(redis.call('HGET', stats, 'avg'))
+  if average then average = math.floor(average * 0.8 + length * 0.2) else average = length end
+  redis.call('HSET', stats, 'avg', average)
+end
+
 -- Leaving and admitting the next live waiter happen in this same atomic script.
 if mode == 'leave' or (mode == 'complete' and redis.call('HGET', turns, user) == ARGV[10]) then
+  if redis.call('ZSCORE', active, user) then recordTurn(user, now) end
   redis.call('ZREM', waiting, user)
   redis.call('ZREM', leases, user)
   redis.call('ZREM', active, user)
@@ -51,8 +70,12 @@ end
 local abandoned = redis.call('ZRANGEBYSCORE', leases, '-inf', now)
 for _, member in ipairs(abandoned) do redis.call('ZREM', waiting, member) end
 redis.call('ZREMRANGEBYSCORE', leases, '-inf', now)
-local expired = redis.call('ZRANGEBYSCORE', active, '-inf', now)
-for _, member in ipairs(expired) do redis.call('HDEL', turns, member) end
+local expired = redis.call('ZRANGEBYSCORE', active, '-inf', now, 'WITHSCORES')
+for i = 1, #expired, 2 do
+  redis.call('HDEL', turns, expired[i])
+  -- A turn that ran out lasted until its deadline, not until we noticed.
+  recordTurn(expired[i], tonumber(expired[i + 1]))
+end
 redis.call('ZREMRANGEBYSCORE', active, '-inf', now)
 
 local queued = redis.call('ZSCORE', waiting, user)
@@ -79,6 +102,7 @@ if free > 0 and now < startsAt and ARGV[8] == '1' then
     redis.call('ZREM', leases, member)
     redis.call('ZADD', active, math.min(now + checkoutMs, startsAt), member)
     redis.call('HSET', turns, member, ARGV[9] .. ':' .. member)
+    redis.call('HSET', stats, 'at:' .. member, now)
   end
 end
 
@@ -89,12 +113,27 @@ end
 -- Keep all room keys on the same lifetime, including an otherwise idle counter.
 for _, key in ipairs(KEYS) do redis.call('PEXPIREAT', key, startsAt + 600000) end
 if full then return {'full', 0, 0, now} end
+local waitingCount = redis.call('ZCARD', waiting)
+local averageTurn = tonumber(redis.call('HGET', stats, 'avg')) or -1
 local deadline = redis.call('ZSCORE', active, user)
-if deadline then return {'admitted', 0, tonumber(deadline), now, redis.call('HGET', turns, user)} end
+if deadline then return {'admitted', 0, tonumber(deadline), now, redis.call('HGET', turns, user), waitingCount, averageTurn} end
 local rank = redis.call('ZRANK', waiting, user)
-if rank then return {'waiting', rank + 1, tonumber(redis.call('ZSCORE', leases, user)), now} end
-return {'not_joined', 0, 0, now}
+if rank then return {'waiting', rank + 1, tonumber(redis.call('ZSCORE', leases, user)), now, '', waitingCount, averageTurn} end
+return {'not_joined', 0, 0, now, '', waitingCount, averageTurn}
 `;
+
+// How long until a customer at this position gets a turn?
+// Each of the capacity checkout slots finishes one customer every averageTurnMs on average,
+// so the line moves at capacity / averageTurnMs people per ms, and position p is served after
+// about p * averageTurnMs / capacity. Until real turns have been measured we assume the full
+// checkout time. It can never be longer than every person ahead using their whole turn.
+export function estimateWaitMs(position: number, averageTurnMs: number | null,
+  rules: { capacity: number; checkoutMs: number } = waitingRoomRules): number {
+  const turn = averageTurnMs !== null && averageTurnMs >= 0 ? averageTurnMs : rules.checkoutMs;
+  const average = position * turn / rules.capacity;
+  const worstCase = Math.ceil(position / rules.capacity) * rules.checkoutMs;
+  return Math.round(Math.min(average, worstCase));
+}
 
 export function getWaitingRoom(userId: string, showId: string, startsAt: Date, join = false): Promise<WaitingRoomState> {
   return updateWaitingRoom(userId, showId, startsAt, join ? "join" : "status", true);
@@ -114,12 +153,14 @@ async function updateWaitingRoom(userId: string, showId: string, startsAt: Date,
     arguments: [userId, operation, String(waitingRoomRules.capacity),
       String(waitingRoomRules.checkoutMs), String(waitingRoomRules.heartbeatMs),
       String(waitingRoomRules.maxWaiting), String(startsAt.getTime()), canPromote ? "1" : "0", randomUUID(), expectedTurn],
-  })) as [WaitingRoomState["status"] | "full" | "closed", number, number, number, string?];
-  const [status, position, expiresAt, now, turnId] = result;
+  })) as [WaitingRoomState["status"] | "full" | "closed", number, number, number, string?, number?, number?];
+  const [status, position, expiresAt, now, turnId, waitingCount = 0, averageTurn = -1] = result;
   if (status === "full") throw new WaitingRoomFull();
   if (status === "closed") throw new WaitingRoomClosed();
   return {
     status, position: position || null, expiresAt: expiresAt ? new Date(expiresAt).toISOString() : null,
-    serverTime: new Date(now).toISOString(), pollAfterMs: waitingRoomRules.pollAfterMs, turnId: turnId ?? null,
+    serverTime: new Date(now).toISOString(), pollAfterMs: waitingRoomRules.pollAfterMs, turnId: turnId || null,
+    waitingCount,
+    estimatedWaitMs: status === "waiting" && position ? estimateWaitMs(position, averageTurn >= 0 ? averageTurn : null) : null,
   };
 }
