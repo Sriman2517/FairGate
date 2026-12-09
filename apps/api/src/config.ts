@@ -20,5 +20,16 @@ export function readApiConfig(env: NodeJS.ProcessEnv = process.env) {
   if (production && decodeURIComponent(databaseUrl.password) === "fairgate_dev") throw new Error("Production requires its own database credentials, not the local demo password.");
   const authLimitNamespace = env.AUTH_LIMIT_NAMESPACE ?? "main";
   if (!/^[a-zA-Z0-9_-]{1,80}$/.test(authLimitNamespace)) throw new Error("AUTH_LIMIT_NAMESPACE must contain 1–80 letters, numbers, underscores, or hyphens.");
-  return { host, port: Number(port), databaseUrl: databaseUrl.href, redisUrl: redisUrl.href, authLimitNamespace };
+  // Optional. When set, GET /metrics requires "Authorization: Bearer <token>". Without it,
+  // /metrics is open in local development and switched off in production.
+  const metricsToken = env.METRICS_TOKEN || null;
+  if (metricsToken !== null && !/^[\x21-\x7e]{24,200}$/.test(metricsToken)) throw new Error("METRICS_TOKEN must be 24–200 visible characters with no spaces.");
+  // Local load tests only: lets more sign-ins through per minute than the production default.
+  const authServiceLimit = env.AUTH_SERVICE_LIMIT_PER_MINUTE;
+  if (authServiceLimit !== undefined) {
+    if (production) throw new Error("AUTH_SERVICE_LIMIT_PER_MINUTE is for local load tests and is not allowed in production.");
+    if (!/^\d{1,6}$/.test(authServiceLimit) || Number(authServiceLimit) < 1) throw new Error("AUTH_SERVICE_LIMIT_PER_MINUTE must be a positive integer.");
+  }
+  return { host, port: Number(port), databaseUrl: databaseUrl.href, redisUrl: redisUrl.href, authLimitNamespace, production, metricsToken,
+    authServiceLimit: authServiceLimit === undefined ? null : Number(authServiceLimit) };
 }

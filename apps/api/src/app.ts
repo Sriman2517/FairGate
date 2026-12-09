@@ -14,10 +14,12 @@ import { createReadiness } from "./readiness.js";
 import { lifecycle } from "./lifecycle.js";
 import { prisma } from "./db.js";
 import { runRedis } from "./redis.js";
+import { httpMetrics, metricsEndpoint } from "./metrics.js";
 
 export const app = express();
 app.disable("x-powered-by");
 app.use(requestLogging());
+app.use(httpMetrics());
 app.use((_request, response, next) => {
   if (lifecycle.draining) {
     response.set("Cache-Control", "no-store").set("Connection", "close").set("Retry-After", "5")
@@ -30,6 +32,8 @@ app.use((_request, response, next) => {
 app.get("/health", (_request, response) => {
   response.set("Cache-Control", "no-store").status(200).json({ status: "ok", service: "fairgate-api" });
 });
+// Open locally; needs METRICS_TOKEN in production, where it is otherwise a 404.
+app.get("/metrics", metricsEndpoint());
 app.get("/ready", createReadiness({ database: () => prisma.$queryRaw`SELECT 1`, redis: () => runRedis((connection) => connection.ping()) }, () => lifecycle.draining));
 
 app.use("/events", logRouteGroup("/events"), eventsRouter);

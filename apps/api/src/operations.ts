@@ -1,6 +1,7 @@
 import { prisma } from "./db.js";
 import { runRedis, WaitingRoomUnavailable } from "./redis.js";
 import { waitingRoomKeys, waitingRoomRules } from "./waiting-room.js";
+import { setRoomReader } from "./metrics.js";
 
 export const operationsShowLimit = 50;
 
@@ -16,6 +17,19 @@ for i = 1, #KEYS, 2 do
 end
 return result
 `;
+
+// Live waiting and admitted counts for each show, read with one Redis call.
+export async function readRoomCounts(showIds: string[]) {
+  const result = await runRedis((connection) => connection.evalRo(readRooms, {
+    keys: showIds.flatMap((showId) => {
+      const [, active, leases] = waitingRoomKeys(showId);
+      return [leases, active];
+    }), arguments: [],
+  })) as number[];
+  return { observedAt: new Date(result[0]!).toISOString(),
+    rooms: showIds.map((_, i) => ({ waiting: result[1 + i * 2]!, admitted: result[2 + i * 2]! })) };
+}
+setRoomReader(async (showIds) => (await readRoomCounts(showIds)).rooms);
 
 export async function getOperationsSnapshot() {
   const inventoryObservedAt = new Date();
@@ -40,15 +54,9 @@ export async function getOperationsSnapshot() {
     }) };
   }, { isolationLevel: "RepeatableRead" });
 
-  let queue: { observedAt: string; counts: number[] } | null = null;
+  let queue: Awaited<ReturnType<typeof readRoomCounts>> | null = null;
   try {
-    const result = await runRedis((connection) => connection.evalRo(readRooms, {
-      keys: inventory.shows.flatMap((show) => {
-        const [, active, leases] = waitingRoomKeys(show.id);
-        return [leases, active];
-      }), arguments: [],
-    })) as number[];
-    queue = { observedAt: new Date(result[0]).toISOString(), counts: result.slice(1) };
+    queue = await readRoomCounts(inventory.shows.map((show) => show.id));
   } catch (error) {
     if (!(error instanceof WaitingRoomUnavailable)) throw error;
   }
@@ -57,8 +65,8 @@ export async function getOperationsSnapshot() {
     queueStatus: queue ? "available" as const : "unavailable" as const,
     limit: operationsShowLimit, hasMore: inventory.hasMore,
     shows: inventory.shows.map((show, i) => ({ ...show,
-      waitingCustomers: queue ? queue.counts[i * 2] : null,
-      activeTurns: queue ? queue.counts[i * 2 + 1] : null,
+      waitingCustomers: queue ? queue.rooms[i]!.waiting : null,
+      activeTurns: queue ? queue.rooms[i]!.admitted : null,
       checkoutCapacity: waitingRoomRules.capacity,
     })),
   };

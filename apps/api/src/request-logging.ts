@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
-import type { RequestHandler } from "express";
+import type { Request, RequestHandler, Response } from "express";
 
 export interface RequestLog {
   event: "http_request";
@@ -15,6 +15,15 @@ export interface RequestLog {
 
 type LogWriter = (entry: RequestLog) => void;
 const standardMethods = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]);
+
+// A bounded route label: the declared pattern (never the real URL), so IDs in paths
+// cannot create a new log value or metric series per customer.
+export function routeLabel(request: Request, response: Response) {
+  const group: string = response.locals.logRouteGroup ?? "";
+  // Express stores the declared route pattern here, not the actual customer URL.
+  const pattern: unknown = request.route?.path;
+  return typeof pattern === "string" ? `${group}${pattern}` : group ? `${group}/*` : "unmatched";
+}
 
 // Call with a literal mount path from app.ts, never with a request URL or parameter.
 export function logRouteGroup(group: string): RequestHandler {
@@ -35,10 +44,7 @@ export function requestLogging(write: LogWriter = (entry) => console.info(JSON.s
     function record(outcome: RequestLog["outcome"]) {
       if (logged) return;
       logged = true;
-      const group: string = response.locals.logRouteGroup ?? "";
-      // Express stores the declared route pattern here, not the actual customer URL.
-      const pattern: unknown = request.route?.path;
-      const route = typeof pattern === "string" ? `${group}${pattern}` : group ? `${group}/*` : "unmatched";
+      const route = routeLabel(request, response);
       const entry: RequestLog = {
         event: "http_request", timestamp: new Date().toISOString(), requestId,
         method: standardMethods.has(request.method) ? request.method : "OTHER",

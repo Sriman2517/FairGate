@@ -2,8 +2,10 @@ import { createHash } from "node:crypto";
 import { readApiConfig } from "../config.js";
 import { runRedis } from "../redis.js";
 
-export const authLimits = { login: 10, register: 5, accountWindowMs: 900_000, service: 120, serviceWindowMs: 60_000 } as const;
-const namespace = readApiConfig().authLimitNamespace;
+const config = readApiConfig();
+// The service budget can be raised only outside production, for local load tests.
+export const authLimits = { login: 10, register: 5, accountWindowMs: 900_000, service: config.authServiceLimit ?? 120, serviceWindowMs: 60_000 } as const;
+const namespace = config.authLimitNamespace;
 
 export class AuthLimitExceeded extends Error {
   constructor(public readonly retryAfterSeconds: number) { super("Too many authentication attempts."); }

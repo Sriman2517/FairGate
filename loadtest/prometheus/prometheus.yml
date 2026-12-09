@@ -1,0 +1,24 @@
+# Local only. Scrapes the API every 5 s so a 60-second spike has enough points.
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
+scrape_configs:
+  # The API started by `docker compose --profile loadtest up`.
+  - job_name: fairgate-api
+    metrics_path: /metrics
+    authorization:
+      type: Bearer
+      # Matches METRICS_TOKEN on the compose api service. Not a real secret.
+      credentials: local-metrics-token-not-a-secret
+    static_configs:
+      - targets: ["api:4000"]
+        labels: { instance: compose-api }
+
+  # An API you run yourself with `npm run dev:api` (port 4000). On Docker Desktop this
+  # reaches 127.0.0.1 on your machine. On Linux, start the API with HOST=0.0.0.0.
+  - job_name: fairgate-api-host
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["host.docker.internal:4000"]
+        labels: { instance: host-api }
