@@ -61,6 +61,35 @@ export async function runRedis<T>(operation: (connection: Redis) => Promise<T>):
   }
 }
 
+// Pub/sub needs its own connection: a subscribed connection cannot run other commands.
+// Unlike the command connection, it reconnects by itself, because live updates should
+// recover from a Redis blip without a restart. Messages sent while it is down are lost;
+// the live-updates code covers that gap with its regular refresh.
+let subscriber: Redis | undefined;
+export async function subscribe(channel: string, listener: (message: string) => void): Promise<void> {
+  if (subscriber) return;
+  const next = createClient({
+    url: readApiConfig().redisUrl,
+    socket: { connectTimeout: 1500, reconnectStrategy: (retries) => Math.min(250 * 2 ** retries, 5000) },
+  });
+  next.on("error", () => {});
+  subscriber = next;
+  try {
+    await next.connect();
+    await next.subscribe(channel, listener);
+  } catch (error) {
+    subscriber = undefined;
+    if (next.isOpen) next.destroy();
+    throw error;
+  }
+}
+
+export function subscriberReady() {
+  return subscriber?.isReady ?? false;
+}
+
 export async function closeRedis() {
   if (client?.isOpen) client.destroy();
+  if (subscriber?.isOpen) subscriber.destroy();
+  subscriber = undefined;
 }

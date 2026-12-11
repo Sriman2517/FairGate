@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { formatClock, ringFraction, shouldAutoJoin, turnSecondsRemaining, waitSecondsRemaining, waitingRoomView } from "../src/lib/waiting-room-view";
+import { applyLiveState, formatClock, ringFraction, shouldAutoJoin, turnEndedNotice, turnSecondsRemaining, waitSecondsRemaining, waitingRoomView, wantsLiveUpdates } from "../src/lib/waiting-room-view";
 import type { WaitingRoomState } from "../src/lib/waiting-room-types";
 
 const turn: WaitingRoomState = {
@@ -72,4 +72,31 @@ test("Book tickets joins automatically, but never after leaving or after a turn 
   assert.equal(shouldAutoJoin("not_joined", false, true), false);
   assert.equal(shouldAutoJoin("waiting", false, false), false);
   assert.equal(shouldAutoJoin("expired", false, false), false);
+});
+
+test("a live state replaces the snapshot, clears old errors, and keeps the ticket count", () => {
+  const waiting: WaitingRoomState = { status: "waiting", position: 4, expiresAt: null, serverTime: turn.serverTime, pollAfterMs: 5000 };
+  const before = { waitingRoom: waiting, error: "We could not check your turn.", retryAfterSeconds: 5, tickets: { held: 1, limit: 4 } };
+  const after = applyLiveState(before, { ...waiting, position: 2 });
+  assert.equal(after.waitingRoom?.position, 2);
+  assert.equal(after.error, undefined); assert.equal(after.retryAfterSeconds, undefined);
+  assert.deepEqual(after.tickets, { held: 1, limit: 4 });
+});
+
+test("a live update explains a turn that ended instead of silently resetting", () => {
+  const ended = applyLiveState({ waitingRoom: turn }, { ...turn, status: "not_joined", expiresAt: null });
+  assert.equal(ended.notice, turnEndedNotice);
+  // A notice about an earlier status does not linger once the status moves on.
+  const admitted = applyLiveState({ waitingRoom: { ...turn, status: "waiting" }, notice: "old" }, turn);
+  assert.equal(admitted.notice, undefined);
+});
+
+test("the live stream stays open only while in line or in checkout", () => {
+  assert.equal(wantsLiveUpdates({ waitingRoom: turn }), true);
+  assert.equal(wantsLiveUpdates({ waitingRoom: { ...turn, status: "waiting" } }), true);
+  assert.equal(wantsLiveUpdates({ waitingRoom: { ...turn, status: "not_joined" } }), false);
+  assert.equal(wantsLiveUpdates({ waitingRoom: turn, closed: true }), false);
+  assert.equal(wantsLiveUpdates({ waitingRoom: turn, signInRequired: true }), false);
+  assert.equal(wantsLiveUpdates({ waitingRoom: turn, retryAfterSeconds: 10 }), false);
+  assert.equal(wantsLiveUpdates({ error: "unavailable" }), false);
 });

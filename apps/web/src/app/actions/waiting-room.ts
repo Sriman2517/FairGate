@@ -5,6 +5,7 @@ import { enterBooking } from "../../lib/booking-intent";
 import { revalidatePath } from "next/cache";
 import { readWaitingRoom } from "../../lib/waiting-room";
 import type { WaitingRoomResult } from "../../lib/waiting-room-types";
+import { turnEndedNotice } from "../../lib/waiting-room-view";
 
 export async function visitWaitingRoom(previous: WaitingRoomResult, formData: FormData): Promise<WaitingRoomResult> {
   const showId = formData.get("showId");
@@ -20,7 +21,7 @@ export async function visitWaitingRoom(previous: WaitingRoomResult, formData: Fo
   }
   if (operation === "status" && previous.waitingRoom?.status === "admitted" && result.waitingRoom?.status === "not_joined") {
     // The server already removed the ended turn; say why instead of silently resetting the page.
-    return { ...result, notice: "Your checkout turn has ended. Check My bookings if you just confirmed; otherwise book tickets to get another turn." };
+    return { ...result, notice: turnEndedNotice };
   }
   return result;
 }

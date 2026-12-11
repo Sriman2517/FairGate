@@ -5,6 +5,7 @@ import { prisma } from "./db.js";
 import { closeRedis } from "./redis.js";
 import { createShutdown, lifecycle } from "./lifecycle.js";
 import { scheduleDemoShows, upsertDemoEvents } from "./demo-catalogue.js";
+import { closeQueueStreams } from "./queue-stream.js";
 
 const { host, port } = readApiConfig();
 
@@ -23,7 +24,12 @@ function scheduleShows() {
 }
 scheduleShows();
 setInterval(scheduleShows, 6 * 60 * 60 * 1000).unref();
-const shutdown = createShutdown(server, [async () => { await stopReleases(); await Promise.all([prisma.$disconnect(), closeRedis()]); }], () => { lifecycle.draining = true; });
+const shutdown = createShutdown(server, [async () => { await stopReleases(); await Promise.all([prisma.$disconnect(), closeRedis()]); }], () => {
+  lifecycle.draining = true;
+  // Live-update streams never finish on their own. End them so the server can close;
+  // browsers reconnect to another process.
+  closeQueueStreams();
+});
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, () => {
     void shutdown().then((clean) => {
