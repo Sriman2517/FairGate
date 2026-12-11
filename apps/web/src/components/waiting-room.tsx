@@ -6,19 +6,31 @@ import { visitWaitingRoom } from "../app/actions/waiting-room";
 import type { EventCategory } from "../lib/api";
 import type { Seat, Section } from "../lib/bookings";
 import type { WaitingRoomResult } from "../lib/waiting-room-types";
-import { shouldAutoJoin, turnSecondsRemaining, waitSecondsRemaining, waitingRoomView } from "../lib/waiting-room-view";
+import { applyLiveState, shouldAutoJoin, turnSecondsRemaining, waitSecondsRemaining, waitingRoomView, wantsLiveUpdates } from "../lib/waiting-room-view";
 import { BookingForm } from "./booking-form";
 import { QueueRing } from "./queue-ring";
 import { StadiumMap } from "./stadium-map";
+import { useQueueStream } from "./use-queue-stream";
 import { useRetryDelay } from "./use-retry-delay";
 
 export function WaitingRoom({ showId, eventId, category, sections, seats, ticketLimit, initialRequestId, initialResult }: {
   showId: string; eventId: string; category: EventCategory; sections: Section[]; seats: Seat[]; ticketLimit: number;
   initialRequestId: string; initialResult: WaitingRoomResult;
 }) {
-  const [result, action, pending] = useActionState(visitWaitingRoom, initialResult);
+  const [actionResult, action, pending] = useActionState(visitWaitingRoom, initialResult);
+  // States pushed over the live stream. Each one is tied to the action result it was applied
+  // to, so the next button press or poll (a newer action result) takes over again.
+  const [live, setLive] = useState<{ base: WaitingRoomResult; result: WaitingRoomResult } | null>(null);
+  const result = live?.base === actionResult ? live.result : actionResult;
   const retryDelay = useRetryDelay(result);
   const [, startTransition] = useTransition();
+  const streaming = useQueueStream(showId, wantsLiveUpdates(result), {
+    onState: (state) => setLive((previous) => ({
+      base: actionResult,
+      result: applyLiveState(previous?.base === actionResult ? previous.result : actionResult, state),
+    })),
+    onClosed: () => setLive({ base: actionResult, result: { error: "This event has started. Booking is closed.", closed: true } }),
+  });
   const room = result.waitingRoom;
   const [countdown, setCountdown] = useState({ snapshot: room, seconds: turnSecondsRemaining(room) });
   // A new snapshot must not inherit zero from a previous, expired turn.
@@ -100,6 +112,18 @@ export function WaitingRoom({ showId, eventId, category, sections, seats, ticket
   }, [admitted, view, room?.position]);
 
   useEffect(() => {
+    // When the stream announces a turn, make one ordinary request: it refreshes the seat map
+    // and ticket count on the server before checkout opens.
+    if (live?.base === actionResult && live.result.waitingRoom?.status === "admitted" && actionResult.waitingRoom?.status !== "admitted" && !pending) {
+      const data = new FormData(); data.set("showId", showId); data.set("operation", "status");
+      startTransition(() => action(data));
+    }
+  }, [action, actionResult, live, pending, showId]);
+
+  useEffect(() => {
+    // Live updates replace polling while the stream is connected. Polling is the fallback
+    // when the stream cannot connect (blocked by a network, an old browser, a server problem).
+    if (streaming) return;
     if (pending || result.closed || result.signInRequired || room?.status === "not_joined") return;
     // Chain one check after the previous response; no overlapping polling requests.
     const timer = setTimeout(() => {
@@ -107,7 +131,7 @@ export function WaitingRoom({ showId, eventId, category, sections, seats, ticket
       startTransition(() => action(data));
     }, result.retryAfterSeconds ? result.retryAfterSeconds * 1000 : room?.pollAfterMs ?? 5000);
     return () => clearTimeout(timer);
-  }, [action, pending, result, room, showId]);
+  }, [action, pending, result, room, showId, streaming]);
 
   return (
     <>
@@ -128,7 +152,7 @@ export function WaitingRoom({ showId, eventId, category, sections, seats, ticket
           </div>
           <p>Keep this page open. Everyone who joined before you is served first, and seat selection opens here automatically when it’s your turn.</p>
           <p className="field-help">The wait time is an estimate from how long recent checkouts took, so it can move up or down.</p>
-          <p className="field-help">If this page cannot check in for a minute, your place expires. A turn does not guarantee a seat.</p>
+          <p className="field-help">{streaming ? "This page updates live while it stays open." : "This page checks your place every few seconds."} If it cannot check in for a minute, your place expires. A turn does not guarantee a seat.</p>
         </>}
         {admitted && <>
           <p>You have up to 2 minutes to pick a stand and your seats, then confirm. We’ll let you know when time is running low.</p>

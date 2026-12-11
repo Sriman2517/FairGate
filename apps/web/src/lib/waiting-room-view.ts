@@ -40,3 +40,20 @@ export function ringFraction(remainingSeconds: number, totalSeconds: number): nu
 export function shouldAutoJoin(view: string, alreadyQueued: boolean, leftByChoice: boolean) {
   return view === "not_joined" && !alreadyQueued && !leftByChoice;
 }
+
+export const turnEndedNotice = "Your checkout turn has ended. Check My bookings if you just confirmed; otherwise book tickets to get another turn.";
+
+// Fold a state pushed over the live stream into the page's current result. It replaces the
+// queue snapshot and clears any old error, but keeps what only a full request knows (tickets).
+export function applyLiveState(current: WaitingRoomResult, state: WaitingRoomState): WaitingRoomResult {
+  const previous = current.waitingRoom?.status;
+  const notice = previous === "admitted" && state.status === "not_joined" ? turnEndedNotice
+    : previous === state.status ? current.notice : undefined;
+  return { tickets: current.tickets, waitingRoom: state, ...(notice ? { notice } : {}) };
+}
+
+// Keep a live stream open only while the customer is in line or in checkout.
+export function wantsLiveUpdates(result: WaitingRoomResult) {
+  if (result.closed || result.signInRequired || result.retryAfterSeconds) return false;
+  return result.waitingRoom?.status === "waiting" || result.waitingRoom?.status === "admitted";
+}

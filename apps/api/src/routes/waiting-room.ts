@@ -4,8 +4,31 @@ import { prisma } from "../db.js";
 import { getWaitingRoom, leaveWaitingRoom } from "../waiting-room.js";
 import { enforceRequestLimit } from "../request-limits.js";
 import { ticketLimitPerCustomer, ticketsHeld } from "../bookings.js";
+import { openQueueStream } from "../queue-stream.js";
 
 export const waitingRoomRouter = Router();
+
+// Live updates for a customer already in line or in checkout. Joining and leaving stay
+// ordinary POST requests; this stream only carries news from the server to the browser.
+waitingRoomRouter.get("/:showId/events", async (request, response) => {
+  const user = await currentUser(request);
+  if (!user) {
+    response.status(401).json({ error: { code: "UNAUTHENTICATED", message: "Sign in to join the waiting room." } });
+    return;
+  }
+  // Opening a stream counts against the same budget as a poll. Browsers reconnect every few minutes.
+  await enforceRequestLimit(user.id, "waiting-room");
+  const show = await prisma.show.findUnique({ where: { id: request.params.showId }, select: { startsAt: true } });
+  if (!show) {
+    response.status(404).json({ error: { code: "SHOW_NOT_FOUND", message: "Show not found." } });
+    return;
+  }
+  if (show.startsAt <= new Date()) {
+    response.status(409).json({ error: { code: "SHOW_STARTED", message: "This event has already started." } });
+    return;
+  }
+  openQueueStream(response, user.id, request.params.showId, show.startsAt);
+});
 
 // Only POST /join creates membership. POST /leave removes only the signed-in account.
 waitingRoomRouter.route("/:showId{/:operation}").all(async (request, response, next) => {

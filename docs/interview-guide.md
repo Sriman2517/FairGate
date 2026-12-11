@@ -64,7 +64,7 @@ The API verifies the session, request allowance, show time, and whether inventor
 
 Clicking **Book tickets** sends the join request, so there is no separate "Join the queue" step. If a customer arrives on the show page some other way (a link from the home page, or the sale countdown ending while they watch), the page sends the join for them once. It never rejoins on its own after the customer chose to leave or after their turn ended. When the page sees `admitted`, it scrolls to seat selection.
 
-**Estimating the wait.** The line is served by `capacity` checkout slots (2 here). If one turn takes `T` on average, the line moves forward by about `capacity / T` people per unit of time, so the customer at position `p` waits about `p × T / capacity`. This is Little's law applied to a queue with fixed servers. `T` is learned, not guessed: when a turn ends (booking, leaving, or running out of time), the Lua script folds its length into an exponentially weighted moving average, `avg = 0.8 × avg + 0.2 × length`, so recent turns matter most. Until any turn has finished, `T` is the full 2 minutes. The estimate is capped at `ceil(p / capacity) × 2 minutes`, the time if everyone ahead used their whole turn. Waiters who give up and drop out make the real wait shorter than the estimate, which is the safe direction to be wrong in. The page shows it as a ring that empties as the time counts down, and each poll (every 5 seconds) replaces the countdown with a fresh estimate.
+**Estimating the wait.** The line is served by `capacity` checkout slots (2 here). If one turn takes `T` on average, the line moves forward by about `capacity / T` people per unit of time, so the customer at position `p` waits about `p × T / capacity`. This is Little's law applied to a queue with fixed servers. `T` is learned, not guessed: when a turn ends (booking, leaving, or running out of time), the Lua script folds its length into an exponentially weighted moving average, `avg = 0.8 × avg + 0.2 × length`, so recent turns matter most. Until any turn has finished, `T` is the full 2 minutes. The estimate is capped at `ceil(p / capacity) × 2 minutes`, the time if everyone ahead used their whole turn. Waiters who give up and drop out make the real wait shorter than the estimate, which is the safe direction to be wrong in. The page shows it as a ring that empties as the time counts down, and each live update replaces the countdown with a fresh estimate.
 
 Read [waiting-room routes](../apps/api/src/routes/waiting-room.ts) and [Lua implementation](../apps/api/src/waiting-room.ts).
 
@@ -153,16 +153,30 @@ Each show uses six Redis keys: a sorted set for FIFO sequence numbers, a sorted 
 | Active checkout accounts per show | 2 |
 | Checkout duration | 120 seconds, capped by show start |
 | Waiting heartbeat lease | 60 seconds |
-| Waiting-page poll interval | 5 seconds |
+| Live updates | Server-Sent Events; 15 s heartbeat, streams renewed every 4 minutes |
+| Fallback poll interval (only when the stream is down) | 5 seconds |
 | Maximum queued accounts per show | 1,000 |
 | Tickets per customer per show | 1–4, across all their bookings |
 | Time-warning threshold | 30 seconds |
 
-Repeated joins and faster polling do not improve a live account's FIFO position. Late heartbeats cannot reclaim expired positions because expiry is processed first. Leaving removes membership and can promote the next waiter in the same script. New explicit joins go to the tail.
+Repeated joins, faster polling, and extra streams do not improve a live account's FIFO position. Late heartbeats cannot reclaim expired positions because expiry is processed first. Leaving removes membership and can promote the next waiter in the same script. New explicit joins go to the tail.
 
-Expiry and promotion occur when queue operations run; Redis key expiration alone does not execute promotion logic. The frontend's countdown is feedback based on a server deadline. Editing or hiding it cannot extend the authoritative turn.
+Expiry and promotion occur when queue operations run; Redis key expiration alone does not execute promotion logic. With live updates, each API process with open streams also runs the queue script just after the next turn or heartbeat deadline, so the next customer is admitted on time even when nobody else touches the queue. The frontend's countdown is feedback based on a server deadline. Editing or hiding it cannot extend the authoritative turn.
 
 Capacity counts accounts admitted to a show's checkout. It does **not** cap all HTTP traffic, all database queries, or the number of accounts one person can create. FIFO is defined by the order Redis processes joins, not the time someone clicked in a distant browser.
+
+### Live updates with Server-Sent Events
+
+The waiting page used to ask "where am I now?" every 5 seconds. Now it opens one long-lived HTTP response and the server writes to it only when something changes.
+
+- **Why SSE and not WebSockets.** News only flows one way, from server to browser. Joining, leaving, and booking stay ordinary POST requests. SSE is plain HTTP, so it passes through proxies, works with the existing cookie and Bearer auth, and the browser's `EventSource` reconnects by itself.
+- **The path.** Browser `EventSource('/shows/:id/live')` → a Next.js route handler on Vercel adds the session as a Bearer token and pipes the stream through → `GET /waiting-room/:id/events` on the API. The token never reaches the browser, and the API needs no CORS.
+- **One refresh per show, not per customer.** Each API process groups its open streams by show (a "feed"). When the line moves, the feed runs one Lua script for all of its customers: renew their heartbeats, expire, promote, and return everyone's position. It writes an event only to streams whose state actually changed, and at most once a second per show, so a burst of 1,000 joins becomes a handful of refreshes.
+- **Several API processes.** The change can happen on a different process from the one holding a customer's stream. Every queue script now reports whether the line moved; if it did, the process publishes the show ID on the Redis pub/sub channel `fairgate:waiting-room:moved`. Every process with a feed for that show refreshes it. Pub/sub can drop messages while a subscriber reconnects, so each feed also refreshes every 15 seconds regardless.
+- **Presence.** An open stream counts as "the page is still open", so it renews the 60-second waiting heartbeat that polls used to renew. Close the tab and the stream closes, the renewals stop, and the place expires as before.
+- **Timeouts.** The API writes an SSE comment (`: ping`) every 15 seconds so Render's proxy, Vercel, and the API's own 30-second idle socket timeout never see a quiet connection. The API ends each stream after 4 minutes with `retry: 3000`, and the browser reconnects; this keeps each Vercel function under the 5 minute Hobby limit and spreads streams across processes. On shutdown the API ends every stream first, so deploys still drain cleanly.
+- **Fallback.** If the stream cannot connect (a blocking network, an old browser, Redis down, a 429), `EventSource` gives up, the page goes back to polling every 5 seconds, and tries the stream again after 10–60 seconds. Polling also still covers every error message, because the API's specific errors reach the page through ordinary requests.
+- **Metrics.** `fairgate_queue_streams_open` (per process) and `fairgate_queue_stream_events_total`. Streams are counted in `fairgate_http_requests_total` but kept out of the latency histogram, since a 4-minute response would swamp it.
 
 ## 6. Idempotency and uncertain outcomes
 

@@ -10,7 +10,7 @@
     "start": "node dist/server.js",
     "test:auth": "prisma generate && tsx --test tests/auth.test.ts",
     "test:bookings": "prisma generate && tsx --test tests/bookings.test.ts",
-    "test:waiting-room": "prisma generate && tsx --test tests/waiting-room.test.ts",
+    "test:waiting-room": "prisma generate && tsx --test tests/waiting-room.test.ts tests/queue-stream.test.ts",
     "test:request-limits": "prisma generate && tsx --test tests/request-limits.test.ts",
     "test:operations": "prisma generate && tsx --test tests/operations.test.ts",
     "operator:set": "tsx prisma/set-operator.ts",

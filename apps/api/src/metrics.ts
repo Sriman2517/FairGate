@@ -127,6 +127,12 @@ export function httpMetrics(): RequestHandler {
       if (recorded) return;
       recorded = true;
       const labels = { method: methodLabel(request), route: routeLabel(request, response) };
+      // A live-updates stream normally ends when the browser goes away. That is not an error,
+      // and its length (minutes) would swamp the latency histogram, so only count it.
+      if (response.locals.longLived) {
+        httpRequests.inc({ ...labels, status_code: String(response.statusCode) });
+        return;
+      }
       const statusCode = aborted ? "aborted" : String(response.statusCode);
       httpRequests.inc({ ...labels, status_code: statusCode });
       if (aborted) httpErrors.inc({ ...labels, kind: "aborted" });
