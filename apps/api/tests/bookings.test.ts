@@ -308,6 +308,43 @@ test("durable, isolated seat booking across independent API processes", async (t
       assert.equal((await request(0, `/waiting-room/${groupShow}`, users[6].token)).body.waitingRoom.status, "not_joined");
     });
 
+    await t.test("when several API processes race for one release job, exactly one runs it", async () => {
+      const { releaseBookingTurn, releaseClaimMs } = await import("../src/booking-release.js");
+      await prisma.showSeat.createMany({ data: [fixtureSeat(groupShow, "Z", 1), fixtureSeat(groupShow, "Z", 2)] });
+      const startsAt = new Date(Date.now() + 86400000);
+      const booking = await prisma.booking.create({ data: {
+        userId: users[6].id, showId: groupShow, requestId: randomUUID(), turnId: "race-turn", priceInPaise: 35000,
+        seats: { create: { seatLabel: "T-Z1", priceInPaise: 35000 } },
+        release: { create: { userId: users[6].id, showId: groupShow, turnId: "race-turn", startsAt } },
+      } });
+      // A slow Redis call: the job stays claimed while the others try.
+      let calls = 0;
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      const slowFinish = async () => { calls += 1; await gate; return undefined as never; };
+      const racers = Array.from({ length: 5 }, () => releaseBookingTurn(booking.id, slowFinish));
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      release();
+      assert.deepEqual(await Promise.all(racers), [true, true, true, true, true]);
+      assert.equal(calls, 1);
+      assert.equal(await prisma.bookingRelease.count({ where: { bookingId: booking.id } }), 0);
+
+      // A process that crashed mid-job leaves a claim behind. Nobody retries it until the claim runs out.
+      const stuck = await prisma.booking.create({ data: {
+        userId: users[6].id, showId: groupShow, requestId: randomUUID(), turnId: "stuck-turn", priceInPaise: 35000,
+        seats: { create: { seatLabel: "T-Z2", priceInPaise: 35000 } },
+        release: { create: { userId: users[6].id, showId: groupShow, turnId: "stuck-turn", startsAt, nextAttemptAt: new Date(Date.now() + releaseClaimMs) } },
+      } });
+      calls = 0;
+      const quickFinish = async () => { calls += 1; return undefined as never; };
+      assert.equal(await releaseBookingTurn(stuck.id, quickFinish), true);
+      assert.equal(calls, 0);
+      await prisma.bookingRelease.update({ where: { bookingId: stuck.id }, data: { nextAttemptAt: new Date(Date.now() - 1) } });
+      assert.equal(await releaseBookingTurn(stuck.id, quickFinish), true);
+      assert.equal(calls, 1);
+      await prisma.booking.deleteMany({ where: { id: { in: [booking.id, stuck.id] } } });
+    });
+
     await t.test("database constraints independently reject duplicate ownership and invalid relationships", async () => {
       const data = { userId: users[0].id, showId: mainShow, seats: { create: { seatLabel: "T-A16", priceInPaise: 35000 } }, requestId: randomUUID(), priceInPaise: 35000, currency: "INR" as const };
       await assert.rejects(prisma.booking.create({ data: { ...data, seats: { create: { seatLabel: "T-A2", priceInPaise: 35000 } } } }), { code: "P2002" });

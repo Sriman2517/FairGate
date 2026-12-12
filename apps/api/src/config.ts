@@ -30,6 +30,8 @@ export function readApiConfig(env: NodeJS.ProcessEnv = process.env) {
     if (production) throw new Error("AUTH_SERVICE_LIMIT_PER_MINUTE is for local load tests and is not allowed in production.");
     if (!/^\d{1,6}$/.test(authServiceLimit) || Number(authServiceLimit) < 1) throw new Error("AUTH_SERVICE_LIMIT_PER_MINUTE must be a positive integer.");
   }
-  return { host, port: Number(port), databaseUrl: databaseUrl.href, redisUrl: redisUrl.href, authLimitNamespace, production, metricsToken,
+  const poolSize = env.DATABASE_POOL_SIZE ?? "10";
+  if (!/^\d{1,3}$/.test(poolSize) || Number(poolSize) < 1 || Number(poolSize) > 100) throw new Error("DATABASE_POOL_SIZE must be a whole number from 1 to 100.");
+  return { host, databasePoolSize: Number(poolSize), port: Number(port), databaseUrl: databaseUrl.href, redisUrl: redisUrl.href, authLimitNamespace, production, metricsToken,
     authServiceLimit: authServiceLimit === undefined ? null : Number(authServiceLimit) };
 }

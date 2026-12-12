@@ -259,6 +259,34 @@ Request logs contain a generated request ID, route template, method, status, dur
 
 The operator dashboard uses a repeatable-read PostgreSQL snapshot for seat counts, followed by a separate Redis observation. It reports unknown queue counts on Redis failure. It does not offer one atomic snapshot across both stores, historical monitoring, or proven Redis Cluster support.
 
+### Running several API servers (scaling out)
+
+**The problem.** Node runs your JavaScript on one thread, so one API process can use at most one CPU core. The load test showed that core filling up during a sign-up rush, mostly from Argon2 password hashing. Once it is full, requests wait in line behind each other and every route slows down at once.
+
+**Scaling up vs scaling out.** Scaling up means a bigger machine. Scaling out means running several identical copies of the API and putting a load balancer in front, which hands each request to one of them. FairGate supports both kinds of extra copies:
+
+- **Node cluster (several processes on one machine).** [cluster.ts](../apps/api/src/cluster.ts) starts a small primary process that forks one worker per CPU. All workers share one port; the primary accepts each connection and passes it to the workers in turn.
+- **Several machines or containers.** Each runs the same image. Render's load balancer, or nginx in the local [compose.yaml](../compose.yaml), spreads requests across them.
+
+**The rule that makes it work: no important state in one process's memory.** If a customer's place in line lived in one process, the next request might reach a different process that has never heard of them. So everything shared lives outside the processes. Sessions and tickets are in PostgreSQL; the waiting room and rate limits are in Redis; live-update news crosses processes over Redis pub/sub. That is why no "sticky sessions" are needed. Any process can answer any request.
+
+**What still assumed one server, and the fix:**
+
+| Single-server assumption | What goes wrong with several | Fix |
+| --- | --- | --- |
+| The release worker picks up pending release jobs | Every process grabs the same job at once | Each process **claims** a job first, with one conditional `UPDATE` that pushes its next-attempt time 30 s into the future. Postgres lets only one of two racing updates match, so one process wins. If that process crashes, the claim simply runs out and another process retries. |
+| Every process tops up the demo shows at start and every 6 hours | Many processes write the same rows at the same moment | A short **Redis lock** (`SET NX` with an expiry) lets one process do it. The lock expires on its own if its holder dies, and only the holder may delete it. |
+| `/metrics` counts this process's requests | With cluster workers, Prometheus would see one random worker per scrape | The worker that receives the scrape asks the primary, which adds all workers' numbers together. |
+| A fixed database pool of 10 per process | 3 instances × 4 workers = 120 connections | `DATABASE_POOL_SIZE` makes it adjustable. Size it as instances × workers × pool and keep that under the database's limit. |
+
+Migrations were already a separate release step, so several processes never race to change the schema at startup.
+
+**How many workers?** One per CPU the container is allowed to use. That is the container's CPU limit, not the host's core count, which can be much bigger. Render's Free plan gives about 0.1 CPU, so the API stays a single process there: two processes would only take turns on the same slice of CPU. `WEB_CONCURRENCY` overrides the number.
+
+**Evidence.** In a local k6 test of 1,500 customers in 60 s, one 1-CPU process was pinned at 100% CPU with a p95 of 9.1 s and 1.3% errors. Two processes (either two containers behind nginx, or one container with two cluster workers) brought p95 to about 30 ms with zero errors. See the [scale-out benchmark](benchmarks/2026-12-12-scale-out/README.md). The test ran on one machine, and the live Render service is still one Free instance.
+
+**Cluster vs several machines.** Cluster is cheap and needs no load balancer, but one machine is still one point of failure. Several machines survive one going down, but each costs money and opens its own database connections. Adding copies only helps while the bottleneck is API CPU. If PostgreSQL or Redis is the bottleneck, more API copies make it worse.
+
 ## 12. Tests and evidence
 
 Run `npm run check` with local dependencies and migrations ready. The suites cover authentication, authorization, queue ordering, request limits, runtime failures, tracing, frontend state, and concurrent booking behavior. Two independent API processes share the same stores in concurrency checks; this catches errors that a single-process test could miss.
@@ -299,7 +327,7 @@ These checks do not establish sustained-load capacity, complete mobile accessibi
 
 Queue validation and the SQL write are separate operations. A request that already passed admission can commit around expiry or after a concurrent leave. Seat ownership and one-booking-per-turn remain protected by SQL, but strict admission validity at commit time is not guaranteed. Likewise, show start time is checked during request handling rather than locked to the exact commit timestamp.
 
-Horizontal API scaling requires shared Redis, PostgreSQL, consistent queue rules, and the same auth-limit namespace. Merely adding replicas can exhaust database connections or Redis capacity. Measure the bottleneck first; a larger number of services is not itself a scaling strategy.
+Horizontal API scaling requires shared Redis, PostgreSQL, consistent queue rules, and the same auth-limit namespace; FairGate now has these (see "Running several API servers" above). Merely adding replicas can still exhaust database connections or Redis capacity. Measure the bottleneck first; a larger number of services is not itself a scaling strategy.
 
 ## 14. Questions to rehearse
 
@@ -310,7 +338,8 @@ Horizontal API scaling requires shared Redis, PostgreSQL, consistent queue rules
 5. **What if Redis crashes immediately after booking?** The ticket and release job are already committed. Release retries later; the customer keeps the ticket.
 6. **Why not use a distributed lock for seats?** Database uniqueness and a transaction already enforce the required invariant without a second lock's ownership/expiry problem.
 7. **Does FIFO guarantee fairness for everyone?** Only among live account memberships in Redis join order. It does not identify unique humans or prevent bulk accounts.
-8. **What would you improve first?** Choose an observed problem: cold-start experience, account recovery, scheduling, or a measured bottleneck. Explain the constraint before naming a tool.
+8. **How would you run this on several servers?** Nothing important lives in one process's memory, so any copy can serve any request. The two jobs that every copy runs (turn release and demo-show top-up) are made safe with a database claim and a Redis lock. Then compare one copy with two under the same load test, and watch the database connection count.
+9. **What would you improve first?** Choose an observed problem: cold-start experience, account recovery, scheduling, or a measured bottleneck. Explain the constraint before naming a tool.
 
 ## 15. A short demo and code-reading route
 
