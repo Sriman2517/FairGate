@@ -45,6 +45,10 @@ services:
   api:
     profiles: ["loadtest"]
     build: { context: ., dockerfile: apps/api/Dockerfile, target: runtime }
+    # How many copies of the API run behind the load balancer. 1 by default, so results
+    # stay comparable with earlier runs: API_REPLICAS=3 docker compose --profile loadtest up ...
+    deploy:
+      replicas: ${API_REPLICAS:-1}
     environment:
       # The image defaults to production; this local stack uses the demo database password.
       NODE_ENV: development
@@ -57,16 +61,33 @@ services:
       # Production allows 120 sign-ins/sign-ups per minute in total. Raise it only here,
       # to load the queue behind it: AUTH_SERVICE_LIMIT_PER_MINUTE=100000 docker compose ...
       AUTH_SERVICE_LIMIT_PER_MINUTE: ${AUTH_SERVICE_LIMIT_PER_MINUTE:-120}
-    # One API process with a fixed budget, so runs on different laptops are comparable.
+      # Node cluster workers inside each copy. Empty means one per whole CPU in API_CPUS.
+      WEB_CONCURRENCY: ${API_WORKERS:-}
+    # Each copy gets a fixed CPU budget, so runs on different laptops are comparable.
+    # The machine needs at least API_REPLICAS × API_CPUS cores for the copies not to share.
     cpus: ${API_CPUS:-1}
     mem_limit: 512m
-    ports:
-      - "127.0.0.1:4100:4000"
     depends_on:
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/ready').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  # The load balancer in front of the API copies, on the same port the single API used.
+  lb:
+    profiles: ["loadtest"]
+    image: nginx:1.29-alpine
+    volumes:
+      - ./loadtest/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    ports:
+      - "127.0.0.1:4100:8080"
+    depends_on:
+      api: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/ready"]
       interval: 3s
       timeout: 3s
       retries: 20
@@ -108,7 +129,8 @@ services:
     # Root inside this throwaway container so it can write summaries to the bind mount on Linux.
     user: "0:0"
     environment:
-      BASE_URL: http://api:4000
+      # Through the load balancer, like real customers.
+      BASE_URL: http://lb:8080
       K6_PROMETHEUS_RW_SERVER_URL: http://prometheus:9090/api/v1/write
       K6_PROMETHEUS_RW_TREND_STATS: p(95),p(99)
     command: ["run", "-o", "experimental-prometheus-rw", "/scripts/spike.js"]

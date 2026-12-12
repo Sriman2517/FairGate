@@ -9,7 +9,7 @@ export const BASE_URL = (__ENV.BASE_URL || "http://127.0.0.1:4000").replace(/\/$
 
 // Refuse to point this at a hosted deployment. These scripts are for a local stack only.
 const host = BASE_URL.replace(/^https?:\/\//, "").split(/[/:]/)[0];
-if (!["127.0.0.1", "localhost", "api", "host.docker.internal"].includes(host) && __ENV.I_AM_SURE_THIS_IS_LOCAL !== "yes") {
+if (!["127.0.0.1", "localhost", "api", "lb", "host.docker.internal"].includes(host) && __ENV.I_AM_SURE_THIS_IS_LOCAL !== "yes") {
   throw new Error(`Refusing to load test ${host}. Run these scripts against a local stack only.`);
 }
 

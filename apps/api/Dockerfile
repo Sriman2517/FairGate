@@ -39,5 +39,6 @@ COPY --from=build /app/apps/api/dist ./apps/api/dist
 WORKDIR /app/apps/api
 USER node
 EXPOSE 4000
-# Direct Node process receives SIGTERM and drains requests + the release worker.
-CMD ["node", "dist/server.js"]
+# Direct Node process receives SIGTERM. In cluster mode it passes it to each worker, which drains
+# its requests, live streams and release worker. WEB_CONCURRENCY sets the worker count.
+CMD ["node", "dist/cluster.js"]

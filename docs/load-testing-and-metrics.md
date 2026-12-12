@@ -1,6 +1,6 @@
 # Load testing and metrics
 
-This guide covers how to run FairGate's k6 load tests and read the Prometheus and Grafana dashboard. It also explains the ideas behind the numbers in plain words. The latest results are in [benchmarks/2026-12-09-k6](benchmarks/2026-12-09-k6/README.md).
+This guide covers how to run FairGate's k6 load tests and read the Prometheus and Grafana dashboard. It also explains the ideas behind the numbers in plain words. The first results are in [benchmarks/2026-12-09-k6](benchmarks/2026-12-09-k6/README.md), and the one-versus-several API servers comparison is in [benchmarks/2026-12-12-scale-out](benchmarks/2026-12-12-scale-out/README.md).
 
 **Never run these tests against the hosted Render, Neon or Upstash services.** Free tiers have quotas, a load test can get the account suspended, and the numbers would not mean much anyway. The k6 scripts refuse any host other than `127.0.0.1`, `localhost`, `api` or `host.docker.internal`.
 
@@ -13,7 +13,7 @@ npm ci
 npm run db:start            # Postgres and Redis only, as before
 npm run db:deploy
 
-# The API (1 CPU, 512 MB), Prometheus and Grafana, all local
+# The API (1 CPU, 512 MB) behind an nginx load balancer, Prometheus and Grafana, all local
 docker compose --profile loadtest up -d --build --wait
 
 # An unlisted show with 1,000 free seats and an empty line. Run it before every test.
@@ -28,7 +28,7 @@ docker compose --profile k6 run --rm k6 run -o experimental-prometheus-rw /scrip
 
 - Grafana: <http://127.0.0.1:3001> opens on the **FairGate load test** dashboard.
 - Prometheus: <http://127.0.0.1:9090>
-- The compose API listens on <http://127.0.0.1:4100>, so it does not clash with `npm run dev:api` on 4000.
+- The load balancer in front of the compose API listens on <http://127.0.0.1:4100>, so it does not clash with `npm run dev:api` on 4000. k6 goes through it too.
 - k6 writes a JSON summary of each run to `loadtest/results/` (ignored by git).
 
 To test past the production sign-in limit (120 per minute), restart the API with a higher one. It is refused when `NODE_ENV=production`.
@@ -36,6 +36,21 @@ To test past the production sign-in limit (120 per minute), restart the API with
 ```sh
 AUTH_SERVICE_LIMIT_PER_MINUTE=100000 docker compose --profile loadtest up -d --wait api
 ```
+
+### Several API servers
+
+The API runs behind nginx (`lb` in `compose.yaml`), the way Render's load balancer sits in front of its instances. Choose how many copies run, and how much CPU each gets:
+
+```sh
+API_REPLICAS=3 docker compose --profile loadtest up -d --wait            # 3 copies, 1 CPU each
+API_REPLICAS=1 API_CPUS=2 docker compose --profile loadtest up -d --wait # 1 copy, 2 cluster workers
+```
+
+- Each copy gets `API_CPUS` (default 1), so the machine needs at least `API_REPLICAS × API_CPUS` free cores, plus some for Postgres, Redis and k6. Past that, copies only share the same cores and the comparison means nothing.
+- Inside a copy, Node cluster mode starts one worker per whole CPU in `API_CPUS`. Set `API_WORKERS` to force a number.
+- Prometheus finds every copy by itself (DNS lookup of `api`) and scrapes each one directly, not through nginx. Each copy shows up as its own `instance` on the CPU panel. Request and latency panels already add the copies up with `sum`.
+- Inside one copy, `/metrics` reports all of its cluster workers added together, whichever worker answers.
+- The default is 1 copy, so a plain `up` still compares with the earlier single-API runs.
 
 To watch an API you run yourself with `npm run dev:api` instead, start only the dashboards with `docker compose --profile metrics up -d`. Prometheus also scrapes `host.docker.internal:4000`. On Linux, start that API with `HOST=0.0.0.0`.
 
@@ -55,6 +70,8 @@ Stop everything with `docker compose --profile loadtest down`.
 | `fairgate_process_cpu_seconds_total`, `fairgate_nodejs_eventloop_lag_*`, … | various | Default Node.js process metrics from prom-client |
 
 Some design choices:
+
+- **Cluster workers are added up before Prometheus sees them.** Counters and histograms are summed across a copy's workers. The queue gauges, which every worker reads from the same Redis, take the largest value instead of adding up copies of the same number.
 
 - **Route labels are patterns** such as `/bookings/:bookingId`, never real URLs. Real IDs would create a new time series per customer and leak them into metrics.
 - **Queue gauges are read from Redis when Prometheus scrapes**, so they show the shared line, not one process's view. With several API replicas every replica reports the same number, so use `max`, not `sum`.
@@ -94,7 +111,6 @@ After you fix one bottleneck, the next one appears. That is normal.
 
 ## Ideas for the next step
 
-- Run the API as two or more replicas behind a load balancer, and compare.
 - Lower the poll interval, or push turn changes over SSE, and measure checkout throughput against request rate.
 - Put a cheaper, separate path in front of sign-in on sale day (for example, require users to sign in before the sale opens).
 - Log the error class for 500s (without customer data) so the next test can prove the cause instead of inferring it.

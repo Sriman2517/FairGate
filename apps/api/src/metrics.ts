@@ -1,11 +1,14 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import type { Request, RequestHandler } from "express";
+import cluster from "node:cluster";
 import client from "prom-client";
+import { clusterMetricsReader } from "./cluster-metrics.js";
 import { readApiConfig } from "./config.js";
 import { routeLabel } from "./request-logging.js";
 
-// One registry per API process. Prometheus scrapes each process separately,
-// so totals across replicas are added up in PromQL with sum().
+// One registry per API process. Prometheus scrapes each machine separately, so totals
+// across machines are added up in PromQL with sum(). Cluster workers on one machine are
+// added up before Prometheus sees them (see cluster-metrics.ts).
 export const registry = new client.Registry();
 // CPU, memory, garbage collection, and event-loop lag. Event-loop lag is the
 // first thing to check when every route gets slow at once.
@@ -74,6 +77,8 @@ const queueUp = new client.Gauge({
   name: "fairgate_waiting_room_redis_up",
   help: "1 if the last scrape could read waiting-room counts from Redis, otherwise 0.",
   registers: [registry],
+  // In cluster mode: 0 if any worker could not read Redis.
+  aggregator: "min",
 });
 
 async function collectRooms(waiting: client.Gauge<"show_id">, admitted: client.Gauge<"show_id">) {
@@ -109,6 +114,8 @@ export const waitingRoomWaiting: client.Gauge<"show_id"> = new client.Gauge({
   help: "Customers in line (with a live heartbeat) for each show this process served recently.",
   labelNames: ["show_id"] as const,
   registers: [registry],
+  // Every cluster worker reads the same shared count from Redis: take one, do not add them.
+  aggregator: "max",
   async collect() { await refreshRooms(); },
 });
 export const waitingRoomAdmitted: client.Gauge<"show_id"> = new client.Gauge({
@@ -116,8 +123,13 @@ export const waitingRoomAdmitted: client.Gauge<"show_id"> = new client.Gauge({
   help: "Customers holding a checkout turn for each show this process served recently.",
   labelNames: ["show_id"] as const,
   registers: [registry],
+  // Every cluster worker reads the same shared count from Redis: take one, do not add them.
+  aggregator: "max",
   async collect() { await refreshRooms(); },
 });
+
+// In a cluster worker, /metrics answers for the whole machine, not just this worker.
+const readMetrics = cluster.isWorker ? clusterMetricsReader(registry) : null;
 
 export function httpMetrics(): RequestHandler {
   return (request, response, next) => {
@@ -174,6 +186,13 @@ export function metricsEndpoint(options: { token: string | null; production: boo
       response.status(404).json({ error: { code: "NOT_FOUND", message: "Not found." } });
       return;
     }
-    response.set("Cache-Control", "no-store").type(registry.contentType).send(await registry.metrics());
+    let body: string;
+    try {
+      body = readMetrics ? await readMetrics() : await registry.metrics();
+    } catch {
+      response.set("Retry-After", "5").status(503).json({ error: { code: "METRICS_UNAVAILABLE", message: "Metrics are temporarily unavailable." } });
+      return;
+    }
+    response.set("Cache-Control", "no-store").type(registry.contentType).send(body);
   };
 }
